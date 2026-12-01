@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-"Hush": a static, single-page soundscape mixer (rain, thunder, wind, fire, insects) built for tinnitus relief. It plays indefinitely in the browser and can export the current mix as a seamlessly looping WAV. Rain, wind and insects are synthesised with the Web Audio API; fire and thunder use CC0 recordings in `audio/` (sources in `audio/SOURCES.txt`), with synthesised versions kept as a fallback if the files fail to load. No dependencies, no build step, no backend.
+"Hush": a static, single-page soundscape mixer (rain, thunder, wind, fire, insects) built for tinnitus relief. It plays indefinitely in the browser and can export the current mix as a seamlessly looping WAV. Rain, wind and insects are synthesised with the Web Audio API; fire, thunder and waves use CC0 recordings in `audio/` (sources in `audio/SOURCES.txt`). Fire and thunder keep synthesised versions as a fallback if the files fail to load; waves has none and is silent without its files. No dependencies, no build step, no backend.
 
-The user has tinnitus and judges every sound by ear. Two rounds of tuning synthesised fire and thunder from verbal descriptions failed ("sounds like a drum", "like mouth pops") before switching to recordings; for a sound that is hard to synthesise, prefer finding a CC0 recording over iterating on synthesis.
+The site is aimed at people with tinnitus, and the owner judges every sound by ear. Two rounds of tuning synthesised fire and thunder from verbal descriptions failed ("sounds like a drum", "like mouth pops") before switching to recordings; for a sound that is hard to synthesise, prefer finding a CC0 recording over iterating on synthesis.
 
 ## Commands
 
@@ -20,7 +20,9 @@ The browser caches the JS modules aggressively from this server; hard-refresh (C
 
 Deployment: any static host. CloudPanel: create a Static HTML site and upload `index.html`, `css/`, `js/` and `audio/` to its `htdocs/<domain>/` directory. GitHub Pages: deploy from the branch root. All asset paths are relative, so serving from a sub-path works.
 
-Recording sources that worked: bigsoundbank.com (everything CC0, direct MP3 at `/UPLOAD/mp3/<id>.mp3`) and freesound.org (search with the CC0 licence filter; originals need a login but the HQ preview MP3s on `cdn.freesound.org` do not). New recordings: trim, level and encode to MP3 with ffmpeg (installed at `C:\FFMPEG`), put them in `audio/`, list them in `js/samples.js` and `audio/SOURCES.txt`. Only use CC0/public-domain sources.
+Recording sources that worked: bigsoundbank.com (everything CC0, direct MP3 at `/UPLOAD/mp3/<id>.mp3`) and freesound.org (search with the CC0 licence filter; originals need a login but the HQ preview MP3s on `cdn.freesound.org` do not). New recordings: trim, level and encode to MP3 with ffmpeg (installed at `C:\FFMPEG`), put them in `audio/`, list them in `js/samples.js` and `audio/SOURCES.txt`. Recordings can hide defects that become obvious once looped: the first fireplace recording had one metallic clang that the user heard "every so often" (once per 75 s loop). Before adding a recording, scan it for isolated events far above its median level (5 ms frames more than about 26 dB over the median, especially tonal ones) and cut them out with a short crossfade. Decoded recordings are large in memory (about 40 MB per 100 s of stereo), which matters on phones; all recordings are currently loaded up front.
+
+Only use CC0/public-domain sources, and confirm the licence on each recording's own page. Credit is not legally required but the project credits every author anyway: when recordings are added or removed, update the credits in `README.md` (Freesound's format: title, author, link, licence), the footer in `index.html`, and `audio/SOURCES.txt`. BigSoundBank asks for the wording "Additional sounds: Joseph SARDIN - BigSoundBank.com" with a clickable link.
 
 Sound cannot be judged from code. After changing synthesis, verify numerically in a browser (e.g. Playwright `browser_evaluate` with `await import('./js/engine.js')`): render a layer solo through an `OfflineAudioContext` and check RMS/peak, and for export changes check that the step from the last sample to the first is no larger than ordinary sample-to-sample steps. Then ask the user to listen.
 
@@ -29,7 +31,7 @@ Sound cannot be judged from code. After changing synthesis, verify numerically i
 - `js/engine.js` — `Soundscape` builds the whole audio graph for any `BaseAudioContext`; it is used unchanged for live playback and for export. `Player` wraps it for live use (AudioContext, fade in/out, limiter, 400 ms scheduling tick).
 - `js/samples.js` — manifest and loader for the recordings. Decoded once and shared by live playback and export; fire recordings are turned into seamless loops at load. A group that fails to load resolves to `null` and that layer uses synthesis.
 - `js/export.js` — `renderLoop()` (offline render + loop fold + levelling) and `encodeWav()`.
-- `js/app.js` — UI only. Holds `state` (same shape as `DEFAULT_SETTINGS`, persisted to `localStorage`), generates the layer cards from the `LAYERS` table, and passes `state` to `Player.update()`.
+- `js/app.js` — UI only. Also holds the presets (`PRESETS`: a preset lists only the layers it uses, all others are switched off) and the opt-in night screen (`night`: black full-screen layer that flickers with the fire and flashes on `onStrike`; keep flashes to at most two per strike). Holds `state` (same shape as `DEFAULT_SETTINGS`, persisted to `localStorage`), generates the layer cards from the `LAYERS` table, and passes `state` to `Player.update()`.
 
 Each layer in `Soundscape` follows the same pattern: `_buildX()` creates nodes once, `_applyX()` maps the 0..1 settings onto node params, `_schedX(until)` schedules random automation (gusts, flicker, cricket bouts, strikes) up to a time horizon. Live, `tick()` calls the schedulers with a short lookahead; offline, `scheduleAll()` schedules the whole render at once. To add a setting: add it to `DEFAULT_SETTINGS`, the `LAYERS` table in `app.js`, and the layer's `_applyX()`.
 

@@ -7,6 +7,11 @@
 // `crackle` is a brighter, snappier fire mixed in by the Crackle slider.
 const FIRE = { body: 'audio/fire-hearth.mp3', crackle: 'audio/fire-crackle.mp3' };
 
+// Waves: small waves lapping on a beach, and open Atlantic surf. The Surf
+// slider crossfades from one to the other. There is no synthesised fallback:
+// if these fail to load the Waves layer is silent.
+const WAVES = { calm: 'audio/waves-calm.mp3', surf: 'audio/waves-surf.mp3' };
+
 // Thunder: single claps without rain. `near` (1 = close, 0 = far) is a
 // judgement from how fast each recording reaches its peak; the Distance
 // slider picks among the recordings nearest to its value.
@@ -55,7 +60,8 @@ function seamless(buf, trim = 0.15, fade = 1.5) {
 
 let promise;
 
-// Resolves to { fire: { body, crackle } | null, thunder: [{ near, buffer }] | null }.
+// Resolves to { fire: { body, crackle } | null, waves: { calm, surf } | null,
+// thunder: [{ near, buffer }] | null }.
 // Loaded and decoded once; AudioBuffers are not tied to the context that
 // decoded them, so live playback and export share the same buffers.
 export function loadSamples(ctx) {
@@ -74,14 +80,19 @@ export function loadSamples(ctx) {
         return null;
       }
     };
-    const [fire, thunder] = await Promise.all([
+    const [waves, fire, thunder] = await Promise.all([
+      group('waves', async () => {
+        const [calm, surf] = await Promise.all([get(WAVES.calm), get(WAVES.surf)]);
+        // A long crossfade: waves swell slowly, so a short one would be heard.
+        return { calm: seamless(calm, 0.15, 4), surf: seamless(surf, 0.15, 4) };
+      }),
       group('fire', async () => {
         const [body, crackle] = await Promise.all([get(FIRE.body), get(FIRE.crackle)]);
         return { body: seamless(body), crackle: seamless(crackle) };
       }),
       group('thunder', () => Promise.all(THUNDER.map(async (t) => ({ near: t.near, buffer: await get(t.file) })))),
     ]);
-    return { fire, thunder };
+    return { waves, fire, thunder };
   })();
   return promise;
 }

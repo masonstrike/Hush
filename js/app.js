@@ -27,6 +27,10 @@ const LAYERS = [
     { k: 'vol', label: 'Volume' },
     { k: 'crackle', label: 'Crackle', lo: 'Glowing embers', hi: 'Snapping logs' },
   ] },
+  { id: 'waves', name: 'Waves', icon: '🌊', controls: [
+    { k: 'vol', label: 'Volume' },
+    { k: 'surf', label: 'Surf', lo: 'Gentle lapping', hi: 'Heavy surf' },
+  ] },
   { id: 'insects', name: 'Insects', icon: '🦗', controls: [
     { k: 'vol', label: 'Volume' },
     { k: 'density', label: 'Density', lo: 'One cricket', hi: 'Full chorus' },
@@ -34,28 +38,69 @@ const LAYERS = [
   ] },
 ];
 
-// Presets override layer settings only; master volume and tone are kept.
+// Presets list only the layers they use; every other layer is switched off
+// (keeping its slider positions). Master volume and tone are left alone.
 const PRESETS = {
+  // storms
+  'Close storm': {
+    rain: { vol: 0.8, intensity: 0.8 }, wind: { vol: 0.55, harsh: 0.55, gust: 0.6 },
+    thunder: { vol: 0.75, freq: 0.6, dist: 0.1 },
+  },
   'Thunderstorm': {
-    rain: { on: true, vol: 0.75, intensity: 0.7 }, wind: { on: true, vol: 0.5, harsh: 0.45, gust: 0.5 },
-    thunder: { on: true, vol: 0.75, freq: 0.55, dist: 0.4 }, fire: { on: false }, insects: { on: false },
+    rain: { vol: 0.75, intensity: 0.7 }, wind: { vol: 0.5, harsh: 0.45, gust: 0.5 },
+    thunder: { vol: 0.75, freq: 0.55, dist: 0.4 },
   },
+  'Storm rolling in': {
+    rain: { vol: 0.35, intensity: 0.2 }, wind: { vol: 0.5, harsh: 0.4, gust: 0.55 },
+    thunder: { vol: 0.65, freq: 0.4, dist: 0.8 },
+  },
+  'Dry thunder': {
+    wind: { vol: 0.35, harsh: 0.25, gust: 0.35 }, thunder: { vol: 0.7, freq: 0.5, dist: 0.6 },
+    insects: { vol: 0.3, density: 0.4, pitch: 0.45 },
+  },
+  // rain
   'Gentle rain': {
-    rain: { on: true, vol: 0.7, intensity: 0.25 }, wind: { on: true, vol: 0.25, harsh: 0.1, gust: 0.2 },
-    thunder: { on: false }, fire: { on: false }, insects: { on: false },
+    rain: { vol: 0.7, intensity: 0.25 }, wind: { vol: 0.25, harsh: 0.1, gust: 0.2 },
   },
+  'Downpour': {
+    rain: { vol: 0.85, intensity: 1 }, wind: { vol: 0.3, harsh: 0.3, gust: 0.4 },
+  },
+  'Rain on a summer night': {
+    rain: { vol: 0.55, intensity: 0.2 }, insects: { vol: 0.4, density: 0.6, pitch: 0.5 },
+  },
+  'Windy night': {
+    wind: { vol: 0.7, harsh: 0.65, gust: 0.5 }, rain: { vol: 0.25, intensity: 0.15 },
+  },
+  // fire
   'Distant storm by the fire': {
-    rain: { on: true, vol: 0.4, intensity: 0.4 }, wind: { on: false },
-    thunder: { on: true, vol: 0.6, freq: 0.35, dist: 0.9 }, fire: { on: true, vol: 0.7, crackle: 0.55 },
-    insects: { on: false },
+    rain: { vol: 0.4, intensity: 0.4 }, thunder: { vol: 0.6, freq: 0.35, dist: 0.9 },
+    fire: { vol: 0.7, crackle: 0.55 },
+  },
+  'Rainy night by the fire': {
+    rain: { vol: 0.5, intensity: 0.35 }, fire: { vol: 0.75, crackle: 0.5 },
   },
   'Campfire night': {
-    rain: { on: false }, wind: { on: true, vol: 0.2, harsh: 0.1, gust: 0.2 }, thunder: { on: false },
-    fire: { on: true, vol: 0.7, crackle: 0.6 }, insects: { on: true, vol: 0.45, density: 0.5, pitch: 0.5 },
+    wind: { vol: 0.2, harsh: 0.1, gust: 0.2 }, fire: { vol: 0.7, crackle: 0.6 },
+    insects: { vol: 0.45, density: 0.5, pitch: 0.5 },
   },
+  // sea
+  'Fire on the beach': {
+    waves: { vol: 0.6, surf: 0.25 }, fire: { vol: 0.7, crackle: 0.6 },
+    wind: { vol: 0.2, harsh: 0.1, gust: 0.25 },
+  },
+  'Calm shore': {
+    waves: { vol: 0.7, surf: 0.1 }, wind: { vol: 0.15, harsh: 0.05, gust: 0.15 },
+  },
+  'Ocean at night': {
+    waves: { vol: 0.65, surf: 0.4 }, insects: { vol: 0.35, density: 0.5, pitch: 0.45 },
+  },
+  'Storm at sea': {
+    waves: { vol: 0.8, surf: 1 }, rain: { vol: 0.6, intensity: 0.7 },
+    wind: { vol: 0.65, harsh: 0.75, gust: 0.7 }, thunder: { vol: 0.7, freq: 0.5, dist: 0.35 },
+  },
+  // night
   'Summer night': {
-    rain: { on: false }, wind: { on: true, vol: 0.2, harsh: 0.05, gust: 0.15 }, thunder: { on: false },
-    fire: { on: false }, insects: { on: true, vol: 0.6, density: 0.8, pitch: 0.5 },
+    wind: { vol: 0.2, harsh: 0.05, gust: 0.15 }, insects: { vol: 0.6, density: 0.8, pitch: 0.5 },
   },
 };
 
@@ -115,7 +160,11 @@ for (const name of Object.keys(PRESETS)) {
   const b = document.createElement('button');
   b.textContent = name;
   b.addEventListener('click', () => {
-    for (const [k, v] of Object.entries(PRESETS[name])) Object.assign(state[k], v);
+    for (const { id } of LAYERS) {
+      const p = PRESETS[name][id];
+      state[id].on = !!p;
+      if (p) Object.assign(state[id], p);
+    }
     render();
     changed();
   });
@@ -181,16 +230,109 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
-// Brief glow on the thunder card when a strike is heard.
+// Called by the engine when a strike is scheduled: flash when it is heard.
 function onStrike(time, near) {
-  if (near < 0.15) return;
-  const card = document.querySelector('[data-layer="thunder"]');
   const delay = Math.max(0, (time - player.ctx.currentTime) * 1000);
   setTimeout(() => {
-    card.classList.add('flash');
-    setTimeout(() => card.classList.remove('flash'), 120);
+    if (night.active) {
+      night.strike(near);
+    } else if (near >= 0.15) {
+      const card = document.querySelector('[data-layer="thunder"]');
+      card.classList.add('flash');
+      setTimeout(() => card.classList.remove('flash'), 120);
+    }
   }, delay);
 }
+
+// ------------------------------------------------------------ night screen --
+
+// A black full-screen layer for sleeping: it glows and flickers with the
+// fire and flashes with thunder. Opt-in only. Flashes are kept to at most
+// two per strike (well under three a second) and are dimmed when the system
+// asks for reduced motion.
+const night = {
+  active: false,
+  el: $('#night'),
+  fireEl: document.querySelector('.night-fire'),
+  flashEl: document.querySelector('.night-flash'),
+  flash: 0, // current lightning brightness, 0..1
+  flick: 0.5, // current fire flicker, 0..1
+  flickTarget: 0.5,
+  flickUntil: 0,
+  last: 0,
+  wakeLock: null,
+  calm: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+
+  async open() {
+    this.active = true;
+    this.el.hidden = false;
+    this.last = performance.now();
+    requestAnimationFrame((t) => this.frame(t));
+    // Both are best-effort: not every browser allows them.
+    document.documentElement.requestFullscreen?.().catch(() => {});
+    this.lock();
+  },
+
+  close() {
+    if (!this.active) return;
+    this.active = false;
+    this.el.hidden = true;
+    this.flash = 0;
+    this.wakeLock?.release().catch(() => {});
+    this.wakeLock = null;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  },
+
+  // Keep the screen from sleeping while the night screen is showing.
+  async lock() {
+    try {
+      this.wakeLock = await navigator.wakeLock?.request('screen');
+    } catch { /* denied or unsupported: the screen may dim on its own */ }
+  },
+
+  strike(near) {
+    const level = (0.12 + 0.88 * Math.pow(near, 1.5)) * (this.calm ? 0.3 : 1);
+    this.flash = Math.max(this.flash, level);
+    if (near > 0.5 && !this.calm) {
+      setTimeout(() => { this.flash = Math.max(this.flash, level * 0.6); }, 140 + Math.random() * 80);
+    }
+  },
+
+  frame(t) {
+    if (!this.active) return;
+    const dt = Math.min(0.1, (t - this.last) / 1000);
+    this.last = t;
+
+    // fire: wander between random brightness targets
+    const fire = state.fire;
+    let glow = 0;
+    if (player.playing && fire.on) {
+      if (t > this.flickUntil) {
+        this.flickTarget = Math.random();
+        this.flickUntil = t + 60 + Math.random() * 180;
+      }
+      this.flick += (this.flickTarget - this.flick) * Math.min(1, dt * 12);
+      const depth = this.calm ? 0.15 : 0.45;
+      glow = (0.2 + 0.6 * fire.vol) * (1 - depth + depth * this.flick);
+    }
+    this.fireEl.style.opacity = glow.toFixed(3);
+
+    // lightning: instant on, quick fade
+    this.flash *= Math.exp(-dt / 0.16);
+    this.flashEl.style.opacity = (this.flash < 0.004 ? 0 : this.flash).toFixed(3);
+
+    requestAnimationFrame((n) => this.frame(n));
+  },
+};
+
+$('#night-btn').addEventListener('click', () => night.open());
+night.el.addEventListener('click', () => night.close());
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') night.close(); });
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) night.close(); });
+document.addEventListener('visibilitychange', () => {
+  // The browser drops the wake lock when the page is hidden; take it again.
+  if (night.active && document.visibilityState === 'visible') night.lock();
+});
 
 // Sleep timer: fade out over 20 s, then pause.
 let sleepTimer;

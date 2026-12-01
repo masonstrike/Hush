@@ -20,6 +20,9 @@ thunder-near-07.mp3  "Thunder big crack explosive close" by TRP https://freesoun
 fire-hearth.mp3    Fireplace #4   https://bigsoundbank.com/fireplace-4-s2856.html
 fire-crackle.mp3   Fireplace #2   https://bigsoundbank.com/fireplace-2-s0031.html
 
+waves-calm.mp3     Small waves and beach #1   https://bigsoundbank.com/small-waves-and-beach-1-s1446.html
+waves-surf.mp3     Sea Waves                  https://bigsoundbank.com/sea-waves-s0698.html
+
 thunder-01.mp3     Thunder #7     sound 3180
 thunder-02.mp3     Thunder #6     sound 3179
 thunder-03.mp3     Thunder #4     sound 3115

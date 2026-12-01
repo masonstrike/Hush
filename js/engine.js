@@ -24,12 +24,13 @@ export const DEFAULT_SETTINGS = {
   wind: { on: true, vol: 0.45, harsh: 0.3, gust: 0.4 },
   thunder: { on: true, vol: 0.7, freq: 0.45, dist: 0.5 },
   fire: { on: false, vol: 0.6, crackle: 0.5 },
+  waves: { on: false, vol: 0.6, surf: 0.35 },
   insects: { on: false, vol: 0.5, density: 0.5, pitch: 0.5 },
 };
 
 // Per-layer output trims, balanced by measuring solo offline renders.
 const TRIM = {
-  rain: 0.3, wind: 0.5, insects: 0.5,
+  rain: 0.3, wind: 0.5, insects: 0.5, waves: 1.0,
   thunder: 0.11, thunderSampled: 1.0, // synthesised fallback / recordings
   fire: 0.5, fireSampled: 1.4,
 };
@@ -244,6 +245,7 @@ export class Soundscape {
     if (want('wind')) this._buildWind();
     if (want('thunder')) this._buildThunder();
     if (want('fire')) this._buildFire();
+    if (want('waves')) this._buildWaves();
     if (want('insects')) this._buildInsects();
 
     this._apply();
@@ -631,6 +633,30 @@ export class Soundscape {
     }
   }
 
+  // -- waves --
+
+  // Recordings only (see samples.js): two seamless loops, crossfaded.
+  _buildWaves() {
+    const w = this.samples.waves;
+    if (!w) return;
+    const n = (this._waves = {});
+    n.out = this._gain(0);
+    n.calm = this._gain();
+    n.surf = this._gain();
+    this._chain(this._src(w.calm), n.calm, n.out);
+    this._chain(this._src(w.surf), n.surf, n.out);
+    n.out.connect(this.bedBus);
+  }
+
+  _applyWaves() {
+    const n = this._waves, w = this.s.waves;
+    if (!n) return;
+    this._set(n.out.gain, (w.on ? w.vol : 0) * TRIM.waves);
+    // Equal-power crossfade from lapping waves to heavy surf.
+    this._set(n.calm.gain, Math.cos(w.surf * Math.PI / 2));
+    this._set(n.surf.gain, Math.sin(w.surf * Math.PI / 2));
+  }
+
   // -- insects --
 
   _buildInsects() {
@@ -739,6 +765,7 @@ export class Soundscape {
     this._applyWind();
     this._applyThunder();
     this._applyFire();
+    this._applyWaves();
     this._applyInsects();
   }
 
