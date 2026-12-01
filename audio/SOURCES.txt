@@ -1,0 +1,25 @@
+All recordings in this folder come from BigSoundBank (https://bigsoundbank.com),
+recorded by Joseph Sardin and released under CC0 (public domain). No attribution
+is required; this file only records where each one came from.
+
+Each was trimmed, levelled and re-encoded to MP3. The fire recordings were also
+peak-limited so their sharpest crackles don't dominate the mix.
+
+fire-hearth.mp3    Fireplace #4   https://bigsoundbank.com/fireplace-4-s2856.html
+fire-crackle.mp3   Fireplace #2   https://bigsoundbank.com/fireplace-2-s0031.html
+
+thunder-01.mp3     Thunder #7     sound 3180
+thunder-02.mp3     Thunder #6     sound 3179
+thunder-03.mp3     Thunder #4     sound 3115
+thunder-04.mp3     Thunder #3     sound 3114
+thunder-05.mp3     Thunder #5     sound 3116
+thunder-06.mp3     Thunder #2     sound 3113
+thunder-07.mp3     Thunder #1     sound 2718
+thunder-08.mp3     Thunder #8     sound 3181
+thunder-09.mp3     Thunder #9     sound 3182
+thunder-10.mp3     Thunder #10    sound 3183
+thunder-11.mp3     Thunder #11    sound 3184
+
+Other fire recordings from the same source worth trying as replacements:
+Fireplace #1 (0030, closed hearth, very steady), Fireplace #3 (2855),
+Fireplace #5 (2857), Big branching fire #1-#3 (0987-0989).

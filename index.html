@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Hush — soundscape mixer</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main>
+    <header class="top">
+      <div>
+        <h1>Hush</h1>
+        <p class="sub">Build a soundscape, let it play for as long as you like, or download it as a seamless loop.</p>
+      </div>
+      <button id="play" class="play" aria-pressed="false">Play</button>
+    </header>
+
+    <section class="bar">
+      <label class="ctl">
+        <span class="ctl-name">Master volume</span>
+        <input type="range" min="0" max="100" data-top="master">
+      </label>
+      <label class="ctl">
+        <span class="ctl-name">Tone</span>
+        <input type="range" min="0" max="100" data-top="tone">
+        <span class="ends"><i>Soft / muffled</i><i>Bright</i></span>
+      </label>
+      <label class="ctl narrow">
+        <span class="ctl-name">Sleep timer</span>
+        <select id="sleep">
+          <option value="0">Off</option>
+          <option value="15">15 min</option>
+          <option value="30">30 min</option>
+          <option value="60">1 hour</option>
+          <option value="90">90 min</option>
+          <option value="120">2 hours</option>
+        </select>
+      </label>
+    </section>
+
+    <section class="presets" id="presets" aria-label="Presets"></section>
+
+    <div class="grid" id="layers"></div>
+
+    <section class="export">
+      <div>
+        <h2>Download a seamless loop</h2>
+        <p class="sub">Renders a fresh take of the current mix as a WAV whose end flows straight back into its start. Longer loops repeat less noticeably, especially with thunder.</p>
+      </div>
+      <div class="export-row">
+        <select id="loop-len" aria-label="Loop length">
+          <option value="60">1 minute (~10 MB)</option>
+          <option value="120" selected>2 minutes (~21 MB)</option>
+          <option value="300">5 minutes (~53 MB)</option>
+          <option value="600">10 minutes (~106 MB)</option>
+        </select>
+        <button id="download">Download WAV</button>
+      </div>
+      <p id="export-status" class="status" role="status"></p>
+    </section>
+  </main>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

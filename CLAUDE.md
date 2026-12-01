@@ -1,0 +1,46 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+"Hush": a static, single-page soundscape mixer (rain, thunder, wind, fire, insects) built for tinnitus relief. It plays indefinitely in the browser and can export the current mix as a seamlessly looping WAV. Rain, wind and insects are synthesised with the Web Audio API; fire and thunder use CC0 recordings in `audio/` (sources in `audio/SOURCES.txt`), with synthesised versions kept as a fallback if the files fail to load. No dependencies, no build step, no backend.
+
+The user has tinnitus and judges every sound by ear. Two rounds of tuning synthesised fire and thunder from verbal descriptions failed ("sounds like a drum", "like mouth pops") before switching to recordings; for a sound that is hard to synthesise, prefer finding a CC0 recording over iterating on synthesis.
+
+## Commands
+
+There is nothing to build, lint or unit-test. ES modules do not load from `file://`, so serve the folder:
+
+```
+python -m http.server 8765 --bind 127.0.0.1
+```
+
+The browser caches the JS modules aggressively from this server; hard-refresh (Ctrl+F5) after every change or old and new modules get mixed.
+
+Deployment: any static host. CloudPanel: create a Static HTML site and upload `index.html`, `css/`, `js/` and `audio/` to its `htdocs/<domain>/` directory. GitHub Pages: deploy from the branch root. All asset paths are relative, so serving from a sub-path works.
+
+New recordings: trim, level and encode to MP3 with ffmpeg (installed at `C:\FFMPEG`), put them in `audio/`, list them in `js/samples.js` and `audio/SOURCES.txt`. Only use CC0/public-domain sources.
+
+Sound cannot be judged from code. After changing synthesis, verify numerically in a browser (e.g. Playwright `browser_evaluate` with `await import('./js/engine.js')`): render a layer solo through an `OfflineAudioContext` and check RMS/peak, and for export changes check that the step from the last sample to the first is no larger than ordinary sample-to-sample steps. Then ask the user to listen.
+
+## Architecture
+
+- `js/engine.js` — `Soundscape` builds the whole audio graph for any `BaseAudioContext`; it is used unchanged for live playback and for export. `Player` wraps it for live use (AudioContext, fade in/out, limiter, 400 ms scheduling tick).
+- `js/samples.js` — manifest and loader for the recordings. Decoded once and shared by live playback and export; fire recordings are turned into seamless loops at load. A group that fails to load resolves to `null` and that layer uses synthesis.
+- `js/export.js` — `renderLoop()` (offline render + loop fold + levelling) and `encodeWav()`.
+- `js/app.js` — UI only. Holds `state` (same shape as `DEFAULT_SETTINGS`, persisted to `localStorage`), generates the layer cards from the `LAYERS` table, and passes `state` to `Player.update()`.
+
+Each layer in `Soundscape` follows the same pattern: `_buildX()` creates nodes once, `_applyX()` maps the 0..1 settings onto node params, `_schedX(until)` schedules random automation (gusts, flicker, cricket bouts, strikes) up to a time horizon. Live, `tick()` calls the schedulers with a short lookahead; offline, `scheduleAll()` schedules the whole render at once. To add a setting: add it to `DEFAULT_SETTINGS`, the `LAYERS` table in `app.js`, and the layer's `_applyX()`.
+
+### Invariants that are easy to break
+
+- **Two buses.** `bedBus` carries continuous textures; `eventBus` carries discrete sounds with tails (thunder, individual crickets). Export crossfades the bed across the loop point and wraps event tails around it. A new sound must go to the right bus: an event on the bed bus gets faded at the loop point, a continuous texture on the event bus gets doubled for the tail's duration.
+- **Export must stay linear after the buses.** The loop is made by adding the render's tail (`TAIL` seconds past the loop length) back onto its start. That is only exact because everything downstream of the buses is linear and time-invariant. Never add a compressor, limiter or waveshaper downstream of the buses in the offline graph (the live limiter lives in `Player`, outside `Soundscape`). The levelling in `renderLoop()` is safe only because it runs after the fold and treats each sample independently.
+- **Nothing may outlast `TAIL`** (36 s in `export.js`). Thunder recordings are capped at 30 s and get a 4.5 s reverb; offline cricket bouts are clamped in `_schedInsectsLoop()`. A longer thunder file means raising `TAIL`.
+- **Offline events must respect the wrap.** `_schedThunderLoop()` and `_schedInsectsLoop()` are separate from the live schedulers because they have to keep spacing sensible across the loop point.
+- **User params vs. automated params.** `_set()` uses `setTargetAtTime` on user-controlled params. Params driven by scheduled automation (gust/flicker `ConstantSource` offsets, cricket gates, strike envelopes) sit on separate nodes and must never be written by `_applyX()`, or the two will fight.
+- **Looped buffers must be seamless themselves.** `loopedNoise()` crossfades its tail into its head and `popsBuffer()` writes modulo its length. Buffer lengths are intentionally odd values so a loop export never aligns a buffer with itself across the crossfade.
+- **Levels.** The `TRIM` table and the gains in `_applyX()` were balanced by measurement (layer at volume 1 ≈ 0.03–0.2 RMS; recorded fire has sample-long crackle peaks above 1.0; recorded thunder at volume 1 peaks around 1.5 overhead, 0.9 mid-distance, 0.35 far, deliberately above full scale so the live limiter gives strikes impact). Re-measure after changing a layer's synthesis.
+
+Exports are a fresh random take of the current settings, not a recording of what was just heard, and are always 44.1 kHz 16-bit WAV: lossy formats pad the file and would put a gap in the loop.

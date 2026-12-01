@@ -1,0 +1,831 @@
+// Soundscape synthesis engine.
+//
+// One graph builder (Soundscape) serves both live playback (AudioContext) and
+// loop export (OfflineAudioContext). Everything is synthesised; there are no
+// audio assets.
+//
+// Two buses matter for seamless export (see export.js):
+//   bedBus   - continuous textures (rain, wind, fire, insect drone). On export
+//              this bus is equal-power crossfaded across the loop point.
+//   eventBus - discrete events with tails (thunder, cricket bouts). On export
+//              these are never faded; their tails wrap around the loop point.
+
+import { loadSamples } from './samples.js';
+
+const TAU = Math.PI * 2;
+const lerp = (a, b, t) => a + (b - a) * t;
+const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
+const rnd = Math.random;
+
+export const DEFAULT_SETTINGS = {
+  master: 0.8,
+  tone: 1,
+  rain: { on: true, vol: 0.7, intensity: 0.5 },
+  wind: { on: true, vol: 0.45, harsh: 0.3, gust: 0.4 },
+  thunder: { on: true, vol: 0.7, freq: 0.45, dist: 0.5 },
+  fire: { on: false, vol: 0.6, crackle: 0.5 },
+  insects: { on: false, vol: 0.5, density: 0.5, pitch: 0.5 },
+};
+
+// Per-layer output trims, balanced by measuring solo offline renders.
+const TRIM = {
+  rain: 0.3, wind: 0.5, insects: 0.5,
+  thunder: 0.11, thunderSampled: 1.0, // synthesised fallback / recordings
+  fire: 0.5, fireSampled: 1.4,
+};
+
+// ---------------------------------------------------------------- buffers --
+
+// Stereo noise that loops without a click: the tail is crossfaded into the head.
+function loopedNoise(ctx, kind, seconds) {
+  const sr = ctx.sampleRate;
+  const len = Math.floor(seconds * sr);
+  const fade = Math.floor(0.25 * sr);
+  const pre = 4000; // filter warm-up, discarded
+  const buf = ctx.createBuffer(2, len, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const raw = new Float32Array(len + fade);
+    let b0 = 0, b1 = 0, b2 = 0, br = 0;
+    for (let i = -pre; i < len + fade; i++) {
+      const w = rnd() * 2 - 1;
+      let v;
+      if (kind === 'white') {
+        v = w;
+      } else if (kind === 'pink') {
+        // Paul Kellet's economy pink filter
+        b0 = 0.99765 * b0 + w * 0.0990460;
+        b1 = 0.96300 * b1 + w * 0.2965164;
+        b2 = 0.57000 * b2 + w * 1.0526913;
+        v = (b0 + b1 + b2 + w * 0.1848) * 0.12;
+      } else {
+        br = br * 0.997 + w * 0.05; // brown (leaky integrator)
+        v = br;
+      }
+      if (i >= 0) raw[i] = v;
+    }
+    const out = buf.getChannelData(ch);
+    out.set(raw.subarray(0, len));
+    for (let i = 0; i < fade; i++) {
+      const th = (i / fade) * Math.PI / 2;
+      out[i] = raw[i] * Math.sin(th) + raw[len + i] * Math.cos(th);
+    }
+  }
+  return buf;
+}
+
+// A loopable texture of short decaying pops (rain drops, fire crackle).
+// Pops are written modulo the buffer length so the loop has no seam.
+function popsBuffer(ctx, o) {
+  const sr = ctx.sampleRate;
+  const len = Math.floor(o.seconds * sr);
+  const buf = ctx.createBuffer(2, len, sr);
+  const L = buf.getChannelData(0), R = buf.getChannelData(1);
+  const add = (pos, amp) => {
+    const f = lerp(o.fMax, o.fMin, Math.pow(rnd(), 1 / (1 + amp * 2))); // louder -> lower
+    const tau = lerp(o.tauMin, o.tauMax, rnd() * (0.3 + 0.7 * amp)) * sr;
+    const n = Math.min(len, Math.ceil(tau * 7));
+    const pan = rnd() * Math.PI / 2;
+    const gl = Math.cos(pan), gr = Math.sin(pan);
+    const w = TAU * f / sr, ph = rnd() * TAU;
+    // Optional per-pop band-pass (state-variable filter) on the noise part:
+    // gives each pop its own "size" instead of a uniform white click.
+    const fc = 2 * Math.sin(Math.PI * Math.min(f, 7000) / sr), damp = o.bp ? 1 / o.bp : 0;
+    let lo = 0, bd = 0;
+    for (let i = 0; i < n; i++) {
+      let x = rnd() * 2 - 1;
+      if (o.bp) {
+        lo += fc * bd;
+        bd += fc * (x - lo - damp * bd);
+        x = 0.8 * bd + 0.2 * x;
+      }
+      const s = amp * Math.exp(-i / tau) * (o.tone * Math.sin(w * i + ph) + (1 - o.tone) * x);
+      const idx = (pos + i) % len;
+      L[idx] += s * gl;
+      R[idx] += s * gr;
+    }
+  };
+  const count = Math.floor(o.seconds * o.rate);
+  for (let k = 0; k < count; k++) {
+    const pos = Math.floor(rnd() * len);
+    const amp = o.ampMin + (1 - o.ampMin) * Math.pow(rnd(), o.ampPow);
+    add(pos, amp);
+    if (rnd() < o.cluster) {
+      let p = pos;
+      const m = 2 + Math.floor(rnd() * 4);
+      for (let j = 0; j < m; j++) {
+        p += Math.floor(rnd() * 0.05 * sr);
+        add(p % len, amp * (0.2 + 0.5 * rnd()));
+      }
+    }
+  }
+  return buf;
+}
+
+// One chirp cycle of a cricket (a few fast pulses, then silence). Looped.
+function cricketBuffer(ctx, c) {
+  const sr = ctx.sampleRate;
+  const len = Math.round(c.period * sr);
+  const buf = ctx.createBuffer(1, len, sr);
+  const d = buf.getChannelData(0);
+  const pp = sr / c.pulseRate;
+  const pl = Math.floor(pp * 0.7);
+  for (let p = 0; p < c.pulses; p++) {
+    const start = Math.floor(p * pp);
+    let ph = 0;
+    for (let i = 0; i < pl && start + i < len; i++) {
+      const env = Math.sin(Math.PI * i / pl) ** 2;
+      ph += TAU * c.freq * (1 - 0.03 * i / pl) / sr;
+      d[start + i] += env * (Math.sin(ph) + 0.1 * Math.sin(2 * ph)) * (0.7 + 0.3 * p / c.pulses);
+    }
+  }
+  return buf;
+}
+
+// Dark, long impulse response that gives thunder its roll.
+function reverbIR(ctx, seconds) {
+  const sr = ctx.sampleRate;
+  const len = Math.floor(seconds * sr);
+  const buf = ctx.createBuffer(2, len, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    let lp = 0;
+    for (let i = 0; i < len; i++) {
+      const t = i / sr;
+      const k = 0.25 * Math.exp(-t / 1.5) + 0.03; // gets darker over time
+      lp += k * ((rnd() * 2 - 1) - lp);
+      d[i] = lp * Math.exp(-t / 1.1) * Math.min(1, t / 0.02);
+    }
+  }
+  return buf;
+}
+
+// Amplitude envelope for one thunder strike: attack, rolling bumps, decay.
+function thunderCurve(dur, d) {
+  const rate = 50;
+  const n = Math.ceil(dur * rate);
+  const a = new Float32Array(n);
+  const attack = lerp(0.02, 1.0, d * d);
+  const tau = dur * 0.3;
+  const rollHz = lerp(6, 2.5, d);
+  const pts = Array.from({ length: Math.ceil(dur * rollHz) + 2 }, () => 0.25 + 0.75 * rnd());
+  pts[0] = pts[1] = 1; // always open at full strength
+  const hit = lerp(1.0, 0.3, d); // extra weight on the first second
+  const t2 = 0.8 + rnd() * 2.5;
+  const boost = rnd() < 0.6 ? 0.6 + rnd() : 0; // a second peal
+  for (let i = 0; i < n; i++) {
+    const t = i / rate;
+    const x = t * rollHz, k = Math.floor(x), fr = x - k;
+    const roll = lerp(pts[k], pts[k + 1], fr * fr * (3 - 2 * fr));
+    let e = Math.min(1, t / attack) * Math.exp(-t / tau) * roll *
+      (1 + boost * Math.exp(-(((t - t2) / 0.45) ** 2)) + hit * Math.exp(-t / 0.9));
+    const rem = dur - t;
+    if (rem < 1) e *= rem;
+    a[i] = e;
+  }
+  a[n - 1] = 0;
+  return a;
+}
+
+// ------------------------------------------------------------- soundscape --
+
+export class Soundscape {
+  // opts: { offline, loopLen, tail, xfade, onStrike, samples }
+  constructor(ctx, settings, opts = {}) {
+    this.ctx = ctx;
+    this.s = structuredClone(settings);
+    this.offline = !!opts.offline;
+    this.loopLen = opts.loopLen ?? Infinity;
+    this.tail = opts.tail ?? 0;
+    this.onStrike = opts.onStrike;
+    // Recordings from samples.js. Fire and thunder use them when present and
+    // fall back to synthesis when not.
+    this.samples = opts.samples ?? {};
+    this.t0 = ctx.currentTime;
+    this._built = false;
+
+    // Lengths are deliberately not round numbers so that loop exports never
+    // line a noise buffer up with itself across the crossfade.
+    this.noise = {
+      white: loopedNoise(ctx, 'white', 7.31),
+      pink: loopedNoise(ctx, 'pink', 9.17),
+      brown: loopedNoise(ctx, 'brown', 11.03),
+    };
+
+    this.bedBus = ctx.createGain();
+    this.eventBus = ctx.createGain();
+    this.hp = this._bq('highpass', 28, 0.7);
+    this.tone = this._bq('lowpass', 20000, 0.5);
+    this.master = ctx.createGain();
+    this.bedBus.connect(this.hp);
+    this.eventBus.connect(this.hp);
+    this.hp.connect(this.tone);
+    this.tone.connect(this.master);
+    this.output = this.master;
+
+    if (this.offline) {
+      // Fade the bed in at the start and out just past the loop point; when
+      // export.js folds the tail back onto the head this becomes an
+      // equal-power crossfade.
+      const X = opts.xfade, N = 256;
+      const up = new Float32Array(N), down = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        const th = (i / (N - 1)) * Math.PI / 2;
+        up[i] = Math.sin(th);
+        down[i] = Math.cos(th);
+      }
+      down[N - 1] = 0;
+      this.bedBus.gain.setValueCurveAtTime(up, 0, X);
+      this.bedBus.gain.setValueCurveAtTime(down, this.loopLen, X);
+    }
+
+    // Offline, layers that are switched off are not built at all.
+    const want = (k) => !this.offline || this.s[k].on;
+    if (want('rain')) this._buildRain();
+    if (want('wind')) this._buildWind();
+    if (want('thunder')) this._buildThunder();
+    if (want('fire')) this._buildFire();
+    if (want('insects')) this._buildInsects();
+
+    this._apply();
+    this._built = true;
+  }
+
+  // -- helpers --
+
+  _bq(type, freq, q = 0.707) {
+    const f = this.ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    f.Q.value = q;
+    return f;
+  }
+
+  _gain(v = 1) {
+    const g = this.ctx.createGain();
+    g.gain.value = v;
+    return g;
+  }
+
+  // Looping source started at a random offset.
+  _src(buffer) {
+    const n = this.ctx.createBufferSource();
+    n.buffer = buffer;
+    n.loop = true;
+    n.start(this.t0, rnd() * buffer.duration);
+    return n;
+  }
+
+  _const(v) {
+    const n = this.ctx.createConstantSource();
+    n.offset.setValueAtTime(v, this.t0);
+    n.start(this.t0);
+    return n;
+  }
+
+  _chain(...nodes) {
+    for (let i = 0; i < nodes.length - 1; i++) nodes[i].connect(nodes[i + 1]);
+    return nodes[nodes.length - 1];
+  }
+
+  // User-controlled params only. Params driven by scheduled automation
+  // (gusts, gates, envelopes) live on separate nodes and are never set here.
+  _set(param, v) {
+    if (!this._built) param.value = v;
+    else param.setTargetAtTime(v, this.ctx.currentTime, 0.06);
+  }
+
+  // -- rain --
+
+  _buildRain() {
+    const n = (this._rain = {});
+    n.out = this._gain(0);
+    n.body = this._gain();
+    n.lp = this._bq('lowpass', 8000);
+    this._chain(this._src(this.noise.pink), this._bq('highpass', 400), n.lp, n.body, n.out);
+    n.hiss = this._gain();
+    this._chain(this._src(this.noise.white), this._bq('highpass', 3000, 0.5), n.hiss, n.out);
+    n.rumble = this._gain();
+    this._chain(this._src(this.noise.brown), this._bq('lowpass', 220), n.rumble, n.out);
+    n.drops = this._gain();
+    const drops = popsBuffer(this.ctx, {
+      seconds: 9.37, rate: 180, fMin: 1800, fMax: 9000, tauMin: 0.0004, tauMax: 0.003,
+      ampMin: 0.05, ampPow: 3, cluster: 0, tone: 0.5,
+    });
+    this._chain(this._src(drops), n.drops, n.out);
+    n.out.connect(this.bedBus);
+  }
+
+  _applyRain() {
+    const n = this._rain, r = this.s.rain, i = r.intensity;
+    if (!n) return;
+    this._set(n.out.gain, (r.on ? r.vol : 0) * TRIM.rain);
+    this._set(n.body.gain, 0.8 + 3.2 * i * i);
+    this._set(n.lp.frequency, 3500 + 8500 * i);
+    this._set(n.hiss.gain, 0.01 + 0.12 * i * i);
+    this._set(n.rumble.gain, 0.6 * i);
+    this._set(n.drops.gain, 0.9 - 0.3 * i);
+  }
+
+  // -- wind --
+
+  _buildWind() {
+    const n = (this._wind = {});
+    n.out = this._gain(0);
+    n.vca = this._gain(0.25);
+    n.gust = this._const(0.3); // slow swell, 0..1
+    n.flut = this._const(0); // fast flutter, 0..1
+    n.bp1 = this._bq('bandpass', 300, 1);
+    n.bp2 = this._bq('bandpass', 1100, 3);
+    n.g2 = this._gain();
+    n.g3 = this._gain();
+    this._chain(this._src(this.noise.pink), n.bp1, n.vca);
+    this._chain(this._src(this.noise.pink), n.bp2, n.g2, n.vca);
+    this._chain(this._src(this.noise.brown), this._bq('lowpass', 140), n.g3, n.vca);
+    n.gustToVca = this._gain(); n.gust.connect(n.gustToVca).connect(n.vca.gain);
+    n.flutToVca = this._gain(); n.flut.connect(n.flutToVca).connect(n.vca.gain);
+    n.gustToF1 = this._gain(); n.gust.connect(n.gustToF1).connect(n.bp1.frequency);
+    n.gustToF2 = this._gain(); n.gust.connect(n.gustToF2).connect(n.bp2.frequency);
+    this._chain(n.vca, n.out, this.bedBus);
+    n.tSlow = this.t0;
+    n.tFast = this.t0;
+  }
+
+  _applyWind() {
+    const n = this._wind, w = this.s.wind, h = w.harsh;
+    if (!n) return;
+    this._set(n.out.gain, (w.on ? w.vol : 0) * TRIM.wind);
+    this._set(n.gustToVca.gain, 0.4 + 0.9 * h);
+    this._set(n.flutToVca.gain, 0.3 * h);
+    this._set(n.bp1.frequency, 220 + 200 * h);
+    this._set(n.bp1.Q, 0.7 + 1.6 * h);
+    this._set(n.gustToF1.gain, 250 + 650 * h);
+    this._set(n.bp2.frequency, 700 + 500 * h);
+    this._set(n.bp2.Q, 2 + 5 * h);
+    this._set(n.gustToF2.gain, 600 + 1400 * h);
+    this._set(n.g2.gain, 0.05 + 0.9 * h * h);
+    this._set(n.g3.gain, 0.5 + 0.5 * h);
+  }
+
+  _schedWind(until) {
+    const n = this._wind, w = this.s.wind;
+    if (!n) return;
+    const now = this.ctx.currentTime;
+    if (n.tSlow < now) n.tSlow = now;
+    if (n.tFast < now) n.tFast = now;
+    while (n.tSlow < until) {
+      n.tSlow += lerp(8, 2, w.gust) * (0.5 + rnd());
+      const v = Math.pow(rnd(), lerp(1.6, 0.7, w.harsh));
+      n.gust.offset.linearRampToValueAtTime(v, n.tSlow);
+    }
+    while (n.tFast < until) {
+      n.tFast += lerp(1.2, 0.3, w.gust) * (0.5 + rnd());
+      n.flut.offset.linearRampToValueAtTime(rnd(), n.tFast);
+    }
+  }
+
+  // -- thunder --
+
+  _buildThunder() {
+    const n = (this._thunder = {});
+    n.in = this._gain();
+    n.out = this._gain(0);
+    const conv = this.ctx.createConvolver();
+    conv.buffer = reverbIR(this.ctx, 4.5);
+    n.sampled = !!this.samples.thunder;
+    n.last = -1;
+    const shelf = this._bq('lowshelf', 130); // weight for the whole strike
+    shelf.gain.value = n.sampled ? 3 : 5;
+    n.in.connect(shelf);
+    // Recordings carry their own space, so they get only a little reverb.
+    this._chain(n.in, conv, this._gain(n.sampled ? 0.15 : 0.6), shelf);
+    shelf.connect(n.out);
+    n.out.connect(this.eventBus);
+    n.next = this.t0 + 2 + rnd() * this._thunderInterval() * 0.6;
+    n.lastFreq = this.s.thunder.freq;
+  }
+
+  _thunderInterval() {
+    // freq 0 -> roughly every 90 s, freq 1 -> roughly every 6 s
+    return 90 * Math.pow(0.07, this.s.thunder.freq) * (0.45 + 1.1 * rnd());
+  }
+
+  _applyThunder() {
+    const n = this._thunder, th = this.s.thunder;
+    if (!n) return;
+    this._set(n.out.gain, (th.on ? th.vol : 0) * (n.sampled ? TRIM.thunderSampled : TRIM.thunder));
+    if (this._built && !this.offline && Math.abs(th.freq - n.lastFreq) > 0.005) {
+      // Timing changed: re-roll the pending strike so the change is heard soon.
+      n.next = this.ctx.currentTime + 0.5 + rnd() * this._thunderInterval();
+    }
+    n.lastFreq = th.freq;
+  }
+
+  _schedThunder(until) {
+    const n = this._thunder, th = this.s.thunder;
+    if (!n) return;
+    const now = this.ctx.currentTime;
+    if (!th.on) { n.next = Math.max(n.next, now + 2); return; }
+    while (n.next < until) {
+      this.strike(Math.max(n.next, now + 0.05));
+      n.next = Math.max(n.next, now) + this._thunderInterval();
+    }
+  }
+
+  // Offline: lay out every strike in [0, loopLen), keeping the gap across the
+  // loop point (last strike -> first strike) from being unnaturally short.
+  _schedThunderLoop() {
+    const n = this._thunder;
+    if (!n) return;
+    const L = this.loopLen;
+    const mean = 90 * Math.pow(0.07, this.s.thunder.freq);
+    const times = [];
+    let t = rnd() * Math.min(mean, L * 0.5);
+    while (t < L) { times.push(t); t += this._thunderInterval(); }
+    if (times.length > 1 && L - times[times.length - 1] + times[0] < mean * 0.4) times.pop();
+    for (const x of times) this.strike(x);
+  }
+
+  // One thunder strike at time t. Nodes are created per strike and discarded.
+  strike(t = this.ctx.currentTime + 0.05) {
+    const n = this._thunder;
+    if (!n) return;
+    const c = this.ctx;
+    const d = clamp(this.s.thunder.dist + (rnd() - 0.5) * 0.4);
+    const near = 1 - d;
+    const pan = c.createStereoPanner();
+    pan.pan.value = (rnd() * 2 - 1) * 0.6;
+    pan.connect(n.in);
+    const nodes = [pan];
+
+    if (n.sampled) {
+      // Play one recorded clap. Choose among the recordings whose closeness
+      // is nearest to the requested distance, never the same one twice running.
+      const list = this.samples.thunder;
+      const w = list.map((s, i) => (i === n.last ? 0 : Math.exp(-(((s.near - near) / 0.25) ** 2))));
+      let r = rnd() * w.reduce((a, b) => a + b, 0), pick = 0;
+      for (let i = 0; i < w.length; i++) { r -= w[i]; if (r <= 0) { pick = i; break; } }
+      n.last = pick;
+      const src = c.createBufferSource();
+      src.buffer = list[pick].buffer;
+      // Distance: farther strikes are quieter and duller.
+      this._chain(src, this._bq('lowpass', lerp(250, 6000, near * near)), this._gain(lerp(0.3, 1.5, near)), pan);
+      src.start(t);
+      if (!this.offline) {
+        src.onended = () => { src.disconnect(); pan.disconnect(); };
+        this.onStrike?.(t, near);
+      }
+      return;
+    }
+
+    // ---- synthesised fallback ----
+    const dur = lerp(5, 9, rnd()) + d * 3; // <= 12 s
+    const shot = (buffer, stopAt) => {
+      const s = c.createBufferSource();
+      s.buffer = buffer;
+      s.loop = true;
+      s.start(t, rnd() * buffer.duration);
+      s.stop(stopAt);
+      nodes.push(s);
+      return s;
+    };
+
+    // rolling rumble
+    const lp = this._bq('lowpass', 200);
+    lp.frequency.setValueAtTime(lerp(260, 1400, near * near), t);
+    lp.frequency.exponentialRampToValueAtTime(lerp(90, 170, near), t + 0.8 + dur * 0.35);
+    const env = this._gain(0);
+    env.gain.setValueCurveAtTime(thunderCurve(dur, d), t, dur);
+    const rumble = shot(this.noise.brown, t + dur + 0.1);
+    this._chain(rumble, lp, env, this._gain(lerp(0.9, 3.2, near)), pan);
+    nodes.push(lp, env);
+
+    // Impact: a swell of low noise under the crack. Every strike gets one;
+    // distance makes it softer and slower. Keep it noise-only with a soft
+    // attack and a long decay: anything pitched or short reads as a drum hit.
+    {
+      const attack = lerp(0.06, 0.3, d);
+      const g = this._gain(0);
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(lerp(1.2, 5, near), t + attack);
+      g.gain.setTargetAtTime(0, t + attack + 0.02, 1.0);
+      this._chain(shot(this.noise.brown, t + 7), this._bq('lowpass', 180), g, pan);
+      nodes.push(g);
+    }
+
+    // sharp crack(s) for close strikes
+    if (near > 0.35) {
+      const g = this._gain(0);
+      const amt = Math.pow((near - 0.35) / 0.65, 1.3);
+      // The closer the strike, the more cracks and the longer they spread:
+      // overhead thunder tears for most of a second rather than clicking once.
+      const count = 2 + Math.floor(rnd() * 3 + amt * 6);
+      const spread = lerp(0.25, 0.7, amt);
+      const cracks = Array.from({ length: count }, (_, i) => (i ? rnd() * spread : 0))
+        .sort((a, b) => a - b);
+      for (const off of cracks) {
+        g.gain.setValueAtTime(amt * 1.6 * (0.5 + 0.5 * rnd()), t + off);
+        g.gain.setTargetAtTime(0, t + off + 0.004, lerp(0.02, 0.1, rnd()));
+      }
+      this._chain(shot(this.noise.white, t + 2), this._bq('highpass', 600),
+        this._bq('lowpass', lerp(3000, 9000, near)), g, pan);
+      nodes.push(g);
+    }
+
+    if (!this.offline) {
+      rumble.onended = () => nodes.forEach((x) => x.disconnect());
+      this.onStrike?.(t, near);
+    }
+  }
+
+  // -- fire --
+
+  _buildFire() {
+    const n = (this._fire = {});
+    n.out = this._gain(0);
+    n.out.connect(this.bedBus);
+
+    if (this.samples.fire) {
+      // Two fireplace recordings, each already made into a seamless loop.
+      // Their lengths differ, so the combination takes a long time to repeat.
+      n.sampled = true;
+      n.crack = this._gain();
+      this._src(this.samples.fire.body).connect(n.out);
+      this._chain(this._src(this.samples.fire.crackle), n.crack, n.out);
+      return;
+    }
+
+    // ---- synthesised fallback ----
+    // A fire is mostly crackle over a soft, fluttering bed. Four parts:
+
+    // 1. Lapping flames: very narrow low-frequency noise driven into a soft
+    //    clipper, which turns it into an irregular low "flap-flap".
+    const shaper = this.ctx.createWaveShaper();
+    const curve = new Float32Array(1025);
+    for (let i = 0; i < 1025; i++) curve[i] = Math.tanh(3 * (i / 512 - 1));
+    shaper.curve = curve;
+    this._chain(this._src(this.noise.white), this._bq('bandpass', 38, 4), this._gain(20), shaper,
+      this._bq('highpass', 30), this._bq('lowpass', 500), this._gain(0.08), n.out);
+
+    // 2. Body: mid-low roar with fast, irregular flutter.
+    n.roar = this._gain(0.13);
+    n.flick = this._const(0.5);
+    n.flick.connect(this._gain(0.3)).connect(n.roar.gain);
+    this._chain(this._src(this.noise.brown), this._bq('bandpass', 300, 0.6), n.roar, n.out);
+
+    // 3. Hiss: escaping gas, silent most of the time with occasional swells.
+    n.hissVca = this._gain(0);
+    n.hissEnv = this._const(0);
+    n.hissEnv.connect(this._gain(0.12)).connect(n.hissVca.gain);
+    this._chain(this._src(this.noise.white), this._bq('highpass', 2500), n.hissVca, n.out);
+
+    // 4. Crackle: very short bursts of plain white noise, high-passed. They
+    //    must stay unpitched, bright and a few milliseconds at most: any
+    //    resonance, low end or length turns a crack into a mouth-like "pop".
+    //    A constant fine ticking plus sparser, louder snaps; the two snap
+    //    loops have unrelated lengths so together they take minutes to repeat.
+    const snaps = (seconds) => popsBuffer(this.ctx, {
+      seconds, rate: 8, fMin: 1000, fMax: 1000, tauMin: 0.0003, tauMax: 0.004,
+      ampMin: 0.03, ampPow: 4, cluster: 0.3, tone: 0,
+    });
+    const hp = this._bq('highpass', 700);
+    n.crack = this._gain();
+    this._src(snaps(11.3)).connect(hp);
+    this._src(snaps(17.9)).connect(hp);
+    this._chain(hp, n.crack, n.out);
+    n.dense = this._gain();
+    const ticks = popsBuffer(this.ctx, {
+      seconds: 7.7, rate: 90, fMin: 1000, fMax: 1000, tauMin: 0.0001, tauMax: 0.0008,
+      ampMin: 0.02, ampPow: 3, cluster: 0.1, tone: 0,
+    });
+    this._chain(this._src(ticks), this._bq('highpass', 1500), n.dense, n.out);
+    n.t = this.t0;
+    n.tHiss = this.t0;
+  }
+
+  _applyFire() {
+    const n = this._fire, f = this.s.fire;
+    if (!n) return;
+    if (n.sampled) {
+      this._set(n.out.gain, (f.on ? f.vol : 0) * TRIM.fireSampled);
+      this._set(n.crack.gain, 1.5 * f.crackle);
+      return;
+    }
+    this._set(n.out.gain, (f.on ? f.vol : 0) * TRIM.fire);
+    this._set(n.crack.gain, 0.4 + 1.2 * f.crackle);
+    this._set(n.dense.gain, 0.4 + 2.0 * f.crackle * f.crackle);
+  }
+
+  _schedFire(until) {
+    const n = this._fire;
+    if (!n || n.sampled) return;
+    const now = this.ctx.currentTime;
+    if (n.t < now) n.t = now;
+    if (n.tHiss < now) n.tHiss = now;
+    while (n.t < until) {
+      n.t += 0.04 + rnd() * 0.26;
+      n.flick.offset.linearRampToValueAtTime(rnd(), n.t);
+    }
+    while (n.tHiss < until) {
+      n.tHiss += 0.15 + rnd() * 0.75;
+      n.hissEnv.offset.linearRampToValueAtTime(Math.pow(rnd(), 5), n.tHiss);
+    }
+  }
+
+  // -- insects --
+
+  _buildInsects() {
+    const c = this.ctx;
+    const n = (this._insects = {});
+    n.evOut = this._gain(0);
+    n.evOut.connect(this.eventBus);
+    n.bedOut = this._gain(0);
+    n.bedOut.connect(this.bedBus);
+
+    // Individual crickets, nearest first. Each sings in bouts (see _bout).
+    const dist = [1, 0.7, 0.5, 0.4, 0.3, 0.25];
+    n.crickets = dist.map((g, i) => {
+      const src = this._src(cricketBuffer(c, {
+        period: 0.38 + rnd() * 0.35,
+        pulses: rnd() < 0.4 ? 4 : 3,
+        pulseRate: 50 + rnd() * 18,
+        freq: 4300 + rnd() * 900,
+      }));
+      const gate = this._gain(0);
+      const lvl = this._gain(0);
+      const pan = c.createStereoPanner();
+      pan.pan.value = (rnd() * 2 - 1) * 0.8;
+      this._chain(src, gate, lvl, this._bq('lowpass', lerp(12000, 5000, i / 5)), pan, n.evOut);
+      return { src, gate, lvl, g, rateMul: 0.96 + rnd() * 0.08, t: this.t0 + rnd() * 6 };
+    });
+
+    // Distant trill: narrow noise bands with fast tremolo.
+    n.drone = this._gain();
+    n.bands = [[5300, 31], [6700, 43]].map(([f, am]) => {
+      const bp = this._bq('bandpass', f, 30);
+      const vca = this._gain(0.5);
+      const osc = c.createOscillator();
+      // On export, fit a whole number of tremolo cycles into the loop.
+      osc.frequency.value = this.offline ? Math.round(am * this.loopLen) / this.loopLen : am;
+      osc.connect(this._gain(0.5)).connect(vca.gain);
+      osc.start(this.t0);
+      this._chain(this._src(this.noise.white), bp, vca, n.drone);
+      return { bp, f };
+    });
+    n.drone.connect(n.bedOut);
+  }
+
+  _applyInsects() {
+    const n = this._insects, s = this.s.insects;
+    if (!n) return;
+    const lvl = (s.on ? s.vol : 0) * TRIM.insects;
+    const rate = 0.72 + 0.56 * s.pitch; // pitch and chirp speed move together
+    this._set(n.evOut.gain, lvl);
+    this._set(n.bedOut.gain, lvl);
+    n.crickets.forEach((k, i) => {
+      this._set(k.src.playbackRate, rate * k.rateMul);
+      this._set(k.lvl.gain, clamp(s.density * 6.5 - i) * k.g);
+    });
+    for (const b of n.bands) this._set(b.bp.frequency, b.f * rate);
+    this._set(n.drone.gain, 2.5 * (0.15 + 0.85 * s.density));
+  }
+
+  _bout(k, start, end) {
+    const g = k.gate.gain;
+    g.setValueAtTime(0, start);
+    g.linearRampToValueAtTime(1, start + 0.25);
+    g.setValueAtTime(1, end - 0.5);
+    g.linearRampToValueAtTime(0, end);
+  }
+
+  _schedInsects(until) {
+    const n = this._insects;
+    if (!n) return;
+    const now = this.ctx.currentTime;
+    for (const k of n.crickets) {
+      while (k.t < until) {
+        const start = Math.max(k.t, now + 0.02);
+        const end = start + 5 + rnd() * 25;
+        this._bout(k, start, end);
+        k.t = end + 1 + rnd() * 6;
+      }
+    }
+  }
+
+  // Offline: a bout may run past the loop point into the tail (which wraps
+  // back to the start), but must end before that cricket's first bout begins.
+  _schedInsectsLoop() {
+    const n = this._insects;
+    if (!n) return;
+    const L = this.loopLen;
+    for (const k of n.crickets) {
+      const s0 = rnd() * 6;
+      const maxEnd = L + s0 - 1.5;
+      let s = s0;
+      while (s < L - 3) {
+        const e = Math.min(s + 5 + rnd() * 25, maxEnd);
+        if (e - s >= 2) this._bout(k, s, e);
+        s = e + 1 + rnd() * 6;
+      }
+    }
+  }
+
+  // -- public --
+
+  _apply() {
+    const s = this.s;
+    this._set(this.master.gain, this.offline ? 1 : s.master);
+    this._set(this.tone.frequency, 1200 * Math.pow(20000 / 1200, clamp(s.tone)));
+    this._applyRain();
+    this._applyWind();
+    this._applyThunder();
+    this._applyFire();
+    this._applyInsects();
+  }
+
+  update(settings) {
+    this.s = structuredClone(settings);
+    this._apply();
+  }
+
+  // Live: call a few times a second to keep automation scheduled ahead.
+  tick() {
+    const now = this.ctx.currentTime;
+    this._schedWind(now + 4);
+    this._schedFire(now + 4);
+    this._schedInsects(now + 2);
+    this._schedThunder(now + 1); // short lookahead so timing changes apply fast
+  }
+
+  // Offline: schedule the entire render up front.
+  scheduleAll() {
+    const end = this.loopLen + this.tail;
+    this._schedWind(end);
+    this._schedFire(end);
+    this._schedThunderLoop();
+    this._schedInsectsLoop();
+  }
+}
+
+// ------------------------------------------------------------ live player --
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export class Player {
+  constructor(getSettings, onStrike) {
+    this.getSettings = getSettings;
+    this.onStrike = onStrike;
+    this.playing = false;
+    this.loading = false; // true while recordings download on first play
+    this.ctx = null;
+  }
+
+  async play() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AC({ latencyHint: 'playback' });
+      this.ctx.resume(); // must be requested inside the click, before any await
+      this.loading = true;
+      const samples = await loadSamples(this.ctx);
+      this.loading = false;
+      this.sc = new Soundscape(this.ctx, this.getSettings(), { onStrike: this.onStrike, samples });
+      this.fader = this.ctx.createGain();
+      this.fader.gain.value = 0;
+      // Safety limiter for live playback only (exports are peak-normalised).
+      const lim = this.ctx.createDynamicsCompressor();
+      lim.threshold.value = -6;
+      lim.knee.value = 6;
+      lim.ratio.value = 12;
+      lim.attack.value = 0.003;
+      lim.release.value = 0.25;
+      this.sc.output.connect(this.fader).connect(lim).connect(this.ctx.destination);
+    }
+    this.playing = true;
+    await this.ctx.resume();
+    const t = this.ctx.currentTime;
+    this.fader.gain.cancelScheduledValues(t);
+    this.fader.gain.setTargetAtTime(1, t, 0.4);
+    clearInterval(this.timer);
+    this.sc.tick();
+    this.timer = setInterval(() => this.sc.tick(), 400);
+  }
+
+  async pause(fade = 0.25) {
+    if (!this.playing) return;
+    this.playing = false;
+    const t = this.ctx.currentTime;
+    this.fader.gain.cancelScheduledValues(t);
+    this.fader.gain.setTargetAtTime(0, t, fade / 4);
+    await sleep(fade * 1000 + 50);
+    if (this.playing) return; // resumed during the fade
+    clearInterval(this.timer);
+    await this.ctx.suspend();
+  }
+
+  update(settings) {
+    this.sc?.update(settings);
+  }
+
+  strikeNow() {
+    if (this.playing) this.sc.strike();
+  }
+}
