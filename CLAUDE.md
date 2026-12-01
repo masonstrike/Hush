@@ -20,7 +20,7 @@ The browser caches the JS modules aggressively from this server; hard-refresh (C
 
 Deployment: any static host. CloudPanel: create a Static HTML site and upload `index.html`, `css/`, `js/` and `audio/` to its `htdocs/<domain>/` directory. GitHub Pages: deploy from the branch root. All asset paths are relative, so serving from a sub-path works.
 
-New recordings: trim, level and encode to MP3 with ffmpeg (installed at `C:\FFMPEG`), put them in `audio/`, list them in `js/samples.js` and `audio/SOURCES.txt`. Only use CC0/public-domain sources.
+Recording sources that worked: bigsoundbank.com (everything CC0, direct MP3 at `/UPLOAD/mp3/<id>.mp3`) and freesound.org (search with the CC0 licence filter; originals need a login but the HQ preview MP3s on `cdn.freesound.org` do not). New recordings: trim, level and encode to MP3 with ffmpeg (installed at `C:\FFMPEG`), put them in `audio/`, list them in `js/samples.js` and `audio/SOURCES.txt`. Only use CC0/public-domain sources.
 
 Sound cannot be judged from code. After changing synthesis, verify numerically in a browser (e.g. Playwright `browser_evaluate` with `await import('./js/engine.js')`): render a layer solo through an `OfflineAudioContext` and check RMS/peak, and for export changes check that the step from the last sample to the first is no larger than ordinary sample-to-sample steps. Then ask the user to listen.
 
@@ -41,6 +41,6 @@ Each layer in `Soundscape` follows the same pattern: `_buildX()` creates nodes o
 - **Offline events must respect the wrap.** `_schedThunderLoop()` and `_schedInsectsLoop()` are separate from the live schedulers because they have to keep spacing sensible across the loop point.
 - **User params vs. automated params.** `_set()` uses `setTargetAtTime` on user-controlled params. Params driven by scheduled automation (gust/flicker `ConstantSource` offsets, cricket gates, strike envelopes) sit on separate nodes and must never be written by `_applyX()`, or the two will fight.
 - **Looped buffers must be seamless themselves.** `loopedNoise()` crossfades its tail into its head and `popsBuffer()` writes modulo its length. Buffer lengths are intentionally odd values so a loop export never aligns a buffer with itself across the crossfade.
-- **Levels.** The `TRIM` table and the gains in `_applyX()` were balanced by measurement (layer at volume 1 ≈ 0.03–0.2 RMS; recorded fire has sample-long crackle peaks above 1.0; recorded thunder at volume 1 peaks around 1.5 overhead, 0.9 mid-distance, 0.35 far, deliberately above full scale so the live limiter gives strikes impact). Re-measure after changing a layer's synthesis.
+- **Levels.** The `TRIM` table and the gains in `_applyX()` were balanced by measurement (layer at volume 1 ≈ 0.03–0.2 RMS; recorded fire has sample-long crackle peaks above 1.0; recorded thunder at volume 1 peaks around 2.1 overhead, 0.9 mid-distance, 0.3 far; overhead is deliberately above full scale and the live limiter in `Player` only catches what would clip, because a lower threshold squashed the strikes). Re-measure after changing a layer's synthesis.
 
 Exports are a fresh random take of the current settings, not a recording of what was just heard, and are always 44.1 kHz 16-bit WAV: lossy formats pad the file and would put a gap in the loop.

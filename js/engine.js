@@ -468,7 +468,7 @@ export class Soundscape {
       const src = c.createBufferSource();
       src.buffer = list[pick].buffer;
       // Distance: farther strikes are quieter and duller.
-      this._chain(src, this._bq('lowpass', lerp(250, 6000, near * near)), this._gain(lerp(0.3, 1.5, near)), pan);
+      this._chain(src, this._bq('lowpass', lerp(250, 16000, near * near)), this._gain(lerp(0.3, 1.2, near)), pan);
       src.start(t);
       if (!this.offline) {
         src.onended = () => { src.disconnect(); pan.disconnect(); };
@@ -790,11 +790,13 @@ export class Player {
       this.sc = new Soundscape(this.ctx, this.getSettings(), { onStrike: this.onStrike, samples });
       this.fader = this.ctx.createGain();
       this.fader.gain.value = 0;
-      // Safety limiter for live playback only (exports are peak-normalised).
+      // Safety limiter for live playback only (exports are levelled in
+      // export.js). It only catches what would clip: a lower threshold
+      // squashes thunder strikes and takes away their impact.
       const lim = this.ctx.createDynamicsCompressor();
-      lim.threshold.value = -6;
-      lim.knee.value = 6;
-      lim.ratio.value = 12;
+      lim.threshold.value = -1.5;
+      lim.knee.value = 0;
+      lim.ratio.value = 20;
       lim.attack.value = 0.003;
       lim.release.value = 0.25;
       this.sc.output.connect(this.fader).connect(lim).connect(this.ctx.destination);

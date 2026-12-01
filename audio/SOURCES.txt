@@ -1,9 +1,21 @@
-All recordings in this folder come from BigSoundBank (https://bigsoundbank.com),
-recorded by Joseph Sardin and released under CC0 (public domain). No attribution
-is required; this file only records where each one came from.
+Every recording in this folder was released by its author under CC0 (public
+domain). No attribution is required; this file only records where each one
+came from.
 
 Each was trimmed, levelled and re-encoded to MP3. The fire recordings were also
 peak-limited so their sharpest crackles don't dominate the mix.
+
+--- From Freesound (https://freesound.org), CC0, taken from the HQ previews ---
+
+thunder-near-01.mp3  "th_loud.wav" by Pingel                    https://freesound.org/people/Pingel/sounds/2689/
+thunder-near-02.mp3  "thunder sharp dry crack 2" by cognito perceptu  https://freesound.org/people/cognito%20perceptu/sounds/721072/
+thunder-near-03.mp3  "Thunder Clap And Rumble #7" by Kinoton    https://freesound.org/people/Kinoton/sounds/760214/
+thunder-near-04.mp3  "Thunderclap" by Fission9                  https://freesound.org/people/Fission9/sounds/534023/
+thunder-near-05.mp3  "Closeup Thunder Strike 01" by loganzsound https://freesound.org/people/loganzsound/sounds/840628/
+thunder-near-06.mp3  "Thunder 1" by Yoyodaman234                https://freesound.org/people/Yoyodaman234/sounds/253953/
+thunder-near-07.mp3  "Thunder big crack explosive close" by TRP https://freesound.org/people/TRP/sounds/574412/
+
+--- From BigSoundBank (https://bigsoundbank.com), recorded by Joseph Sardin, CC0 ---
 
 fire-hearth.mp3    Fireplace #4   https://bigsoundbank.com/fireplace-4-s2856.html
 fire-crackle.mp3   Fireplace #2   https://bigsoundbank.com/fireplace-2-s0031.html

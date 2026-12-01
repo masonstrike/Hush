@@ -1,6 +1,6 @@
 // Recorded audio for the layers that synthesis can't do convincingly.
-// All files are CC0 (public domain) recordings from bigsoundbank.com; see
-// audio/SOURCES.txt. If a group fails to load, the engine falls back to its
+// All files are CC0 (public domain) recordings from bigsoundbank.com and
+// freesound.org; see audio/SOURCES.txt. If a group fails to load, the engine falls back to its
 // synthesised version of that layer.
 
 // Fire: two fireplace recordings played together. `body` is always on;
@@ -12,15 +12,24 @@ const FIRE = { body: 'audio/fire-hearth.mp3', crackle: 'audio/fire-crackle.mp3' 
 // slider picks among the recordings nearest to its value.
 // No file may exceed 30 s: the export tail (TAIL in export.js) depends on it.
 const THUNDER = [
-  { file: 'audio/thunder-01.mp3', near: 1.0 },
-  { file: 'audio/thunder-02.mp3', near: 0.85 },
-  { file: 'audio/thunder-03.mp3', near: 0.8 },
-  { file: 'audio/thunder-04.mp3', near: 0.7 },
-  { file: 'audio/thunder-05.mp3', near: 0.6 },
-  { file: 'audio/thunder-06.mp3', near: 0.6 },
-  { file: 'audio/thunder-07.mp3', near: 0.5 },
-  { file: 'audio/thunder-08.mp3', near: 0.45 },
-  { file: 'audio/thunder-09.mp3', near: 0.3 },
+  // Close strikes with a sharp crack (freesound.org, CC0).
+  { file: 'audio/thunder-near-01.mp3', near: 1.0 },
+  { file: 'audio/thunder-near-02.mp3', near: 1.0 },
+  { file: 'audio/thunder-near-03.mp3', near: 0.95 },
+  { file: 'audio/thunder-near-04.mp3', near: 0.95 },
+  { file: 'audio/thunder-near-05.mp3', near: 0.9 },
+  { file: 'audio/thunder-near-06.mp3', near: 0.85 },
+  { file: 'audio/thunder-near-07.mp3', near: 0.85 },
+  // Rumbling claps with no crack (bigsoundbank.com, CC0): mid to far.
+  { file: 'audio/thunder-01.mp3', near: 0.7 },
+  { file: 'audio/thunder-02.mp3', near: 0.65 },
+  { file: 'audio/thunder-03.mp3', near: 0.6 },
+  { file: 'audio/thunder-04.mp3', near: 0.55 },
+  { file: 'audio/thunder-05.mp3', near: 0.5 },
+  { file: 'audio/thunder-06.mp3', near: 0.5 },
+  { file: 'audio/thunder-07.mp3', near: 0.4 },
+  { file: 'audio/thunder-08.mp3', near: 0.35 },
+  { file: 'audio/thunder-09.mp3', near: 0.25 },
   { file: 'audio/thunder-10.mp3', near: 0.15 },
   { file: 'audio/thunder-11.mp3', near: 0 },
 ];
