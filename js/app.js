@@ -122,7 +122,10 @@ function loadState() {
 let state = loadState();
 let saveTimer;
 
-const player = new Player(() => state, onStrike);
+const player = new Player(() => state, onStrike, (layer, isLoading) => {
+  // Mark a layer's card while its recordings download.
+  document.querySelector(`.card[data-layer="${layer}"]`)?.classList.toggle('loading', isLoading);
+});
 
 function changed() {
   player.update(state);
@@ -330,6 +333,7 @@ night.el.addEventListener('click', () => night.close());
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') night.close(); });
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) night.close(); });
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') player.recover();
   // The browser drops the wake lock when the page is hidden; take it again.
   if (night.active && document.visibilityState === 'visible') night.lock();
 });

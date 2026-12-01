@@ -38,7 +38,7 @@ To host it, upload `index.html`, `css/`, `js/` and `audio/` to any static web ho
 
 ## How the sounds are made
 
-Rain, wind and insects are synthesised in the browser with the Web Audio API. Fire, thunder and waves are real recordings, because synthesis could not make them convincing.
+Rain, thunder, fire and waves are real recordings, because synthesis could not make them convincing. Wind and insects are synthesised in the browser with the Web Audio API, which is what lets you shape the gusts and the cricket pitch. Each layer's recordings are only downloaded when you switch that layer on.
 
 The loop download is rendered slightly longer than the loop itself; whatever is still ringing past the end (a thunder roll, a cricket mid-song) is folded back onto the beginning, and the continuous sounds are crossfaded across the join. It is saved as WAV because MP3 and similar formats add a sliver of silence that would be heard as a gap on every repeat.
 
@@ -49,10 +49,12 @@ Every recording used here was released by its author into the public domain unde
 **Additional sounds: Joseph SARDIN - [BigSoundBank.com](https://BigSoundBank.com)**
 Both fireplace recordings, both wave recordings and the eleven mid-to-distant thunderclaps.
 
-**Close thunder strikes, from [Freesound](https://freesound.org):**
+**Rain and close thunder strikes, from [Freesound](https://freesound.org):**
 
 | Recording | Author |
 | --- | --- |
+| [Soft Rain in Forest Raindrops fall on leaves](https://freesound.org/people/Borgory/sounds/678435/) | Borgory |
+| [heavey rain.wav](https://freesound.org/people/Walter_Odington/sounds/26220/) | Walter_Odington |
 | [th_loud.wav](https://freesound.org/people/Pingel/sounds/2689/) | Pingel |
 | [thunder sharp dry crack 2](https://freesound.org/people/cognito%20perceptu/sounds/721072/) | cognito perceptu |
 | [Thunder Clap And Rumble #7](https://freesound.org/people/Kinoton/sounds/760214/) | Kinoton |

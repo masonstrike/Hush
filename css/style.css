@@ -79,6 +79,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .card.off { background: var(--panel-off); }
 .card.off .ctl, .card.off .card-action { opacity: 0.4; }
 .card.flash { border-color: #cfe6ff; box-shadow: 0 0 28px rgba(190, 220, 255, 0.35); transition: none; }
+.card.loading h2::after { content: "  loading…"; font-size: 13px; font-weight: 400; color: var(--muted); }
 .card-action { margin-top: 14px; width: 100%; }
 
 .ctl { display: block; margin-top: 12px; }

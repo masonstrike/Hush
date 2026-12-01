@@ -1,15 +1,28 @@
 // Recorded audio for the layers that synthesis can't do convincingly.
 // All files are CC0 (public domain) recordings from bigsoundbank.com and
-// freesound.org; see audio/SOURCES.txt. If a group fails to load, the engine falls back to its
-// synthesised version of that layer.
+// freesound.org; see audio/SOURCES.txt.
+//
+// Recordings are grouped by layer and loaded on demand: a layer's files are
+// only downloaded and decoded when that layer is first switched on. Decoded
+// audio is large (about 40 MB of memory per 100 s of stereo), so loading
+// everything up front would be wasteful, especially on phones.
+//
+// If a group fails to load it resolves to null. Rain, fire and thunder then
+// fall back to synthesis in the engine; waves has no fallback and is silent.
+
+// Layers that use recordings. The group name is the layer's settings key.
+export const SAMPLE_LAYERS = ['rain', 'thunder', 'fire', 'waves'];
+
+// Rain: soft rain on forest leaves, and a heavy downpour. The Intensity
+// slider crossfades from one to the other.
+const RAIN = { light: 'audio/rain-light.mp3', heavy: 'audio/rain-heavy.mp3' };
 
 // Fire: two fireplace recordings played together. `body` is always on;
 // `crackle` is a brighter, snappier fire mixed in by the Crackle slider.
 const FIRE = { body: 'audio/fire-hearth.mp3', crackle: 'audio/fire-crackle.mp3' };
 
 // Waves: small waves lapping on a beach, and open Atlantic surf. The Surf
-// slider crossfades from one to the other. There is no synthesised fallback:
-// if these fail to load the Waves layer is silent.
+// slider crossfades from one to the other.
 const WAVES = { calm: 'audio/waves-calm.mp3', surf: 'audio/waves-surf.mp3' };
 
 // Thunder: single claps without rain. `near` (1 = close, 0 = far) is a
@@ -58,41 +71,39 @@ function seamless(buf, trim = 0.15, fade = 1.5) {
   return out;
 }
 
-let promise;
+// One loader per group; each receives get(url) -> decoded AudioBuffer.
+// Rain and waves change slowly, so they get a long loop crossfade.
+const pair = (files, fade) => async (get) => {
+  const keys = Object.keys(files);
+  const bufs = await Promise.all(keys.map((k) => get(files[k])));
+  return Object.fromEntries(keys.map((k, i) => [k, seamless(bufs[i], 0.15, fade)]));
+};
+const LOADERS = {
+  rain: pair(RAIN, 4),
+  fire: pair(FIRE, 1.5),
+  waves: pair(WAVES, 4),
+  thunder: (get) => Promise.all(THUNDER.map(async (t) => ({ near: t.near, buffer: await get(t.file) }))),
+};
 
-// Resolves to { fire: { body, crackle } | null, waves: { calm, surf } | null,
-// thunder: [{ near, buffer }] | null }.
-// Loaded and decoded once; AudioBuffers are not tied to the context that
-// decoded them, so live playback and export share the same buffers.
-export function loadSamples(ctx) {
-  promise ??= (async () => {
-    const dec = ctx ?? new OfflineAudioContext(2, 1, 44100);
-    const get = async (url) => {
-      const r = await fetch(url);
-      if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
-      return dec.decodeAudioData(await r.arrayBuffer());
-    };
-    const group = async (name, fn) => {
-      try {
-        return await fn();
-      } catch (err) {
-        console.warn(`Recordings for ${name} unavailable; using synthesis instead.`, err);
-        return null;
-      }
-    };
-    const [waves, fire, thunder] = await Promise.all([
-      group('waves', async () => {
-        const [calm, surf] = await Promise.all([get(WAVES.calm), get(WAVES.surf)]);
-        // A long crossfade: waves swell slowly, so a short one would be heard.
-        return { calm: seamless(calm, 0.15, 4), surf: seamless(surf, 0.15, 4) };
-      }),
-      group('fire', async () => {
-        const [body, crackle] = await Promise.all([get(FIRE.body), get(FIRE.crackle)]);
-        return { body: seamless(body), crackle: seamless(crackle) };
-      }),
-      group('thunder', () => Promise.all(THUNDER.map(async (t) => ({ near: t.near, buffer: await get(t.file) })))),
-    ]);
-    return { waves, fire, thunder };
-  })();
-  return promise;
+const cache = {}; // group name -> promise of its data (or null if it failed)
+
+// Load the named groups (each at most once) and resolve to { name: data }.
+// AudioBuffers are not tied to the context that decoded them, so live
+// playback and export share the same buffers.
+export async function loadSamples(names, ctx) {
+  const dec = ctx ?? new OfflineAudioContext(2, 1, 44100);
+  const get = async (url) => {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${url}: HTTP ${r.status}`);
+    return dec.decodeAudioData(await r.arrayBuffer());
+  };
+  const out = {};
+  await Promise.all(names.map(async (name) => {
+    cache[name] ??= LOADERS[name](get).catch((err) => {
+      console.warn(`Recordings for ${name} unavailable.`, err);
+      return null;
+    });
+    out[name] = await cache[name];
+  }));
+  return out;
 }

@@ -10,7 +10,7 @@
 //   eventBus - discrete events with tails (thunder, cricket bouts). On export
 //              these are never faded; their tails wrap around the loop point.
 
-import { loadSamples } from './samples.js';
+import { loadSamples, SAMPLE_LAYERS } from './samples.js';
 
 const TAU = Math.PI * 2;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -30,7 +30,8 @@ export const DEFAULT_SETTINGS = {
 
 // Per-layer output trims, balanced by measuring solo offline renders.
 const TRIM = {
-  rain: 0.3, wind: 0.5, insects: 0.5, waves: 1.0,
+  wind: 0.5, insects: 0.5, waves: 1.0,
+  rain: 0.3, rainSampled: 1.2,
   thunder: 0.11, thunderSampled: 1.0, // synthesised fallback / recordings
   fire: 0.5, fireSampled: 1.4,
 };
@@ -198,9 +199,10 @@ export class Soundscape {
     this.loopLen = opts.loopLen ?? Infinity;
     this.tail = opts.tail ?? 0;
     this.onStrike = opts.onStrike;
-    // Recordings from samples.js. Fire and thunder use them when present and
-    // fall back to synthesis when not.
-    this.samples = opts.samples ?? {};
+    // Recordings from samples.js, keyed by layer. A key that is present but
+    // null means the files failed to load: rain, fire and thunder then use
+    // their synthesised versions. A missing key means "not loaded yet".
+    this.samples = { ...opts.samples };
     this.t0 = ctx.currentTime;
     this._built = false;
 
@@ -239,8 +241,10 @@ export class Soundscape {
       this.bedBus.gain.setValueCurveAtTime(down, this.loopLen, X);
     }
 
-    // Offline, layers that are switched off are not built at all.
-    const want = (k) => !this.offline || this.s[k].on;
+    // Offline, layers that are switched off are not built at all. Live, a
+    // layer that uses recordings is built only once its group has resolved
+    // (to data, or to null if it failed); attach() builds the rest later.
+    const want = (k) => (this.offline ? this.s[k].on : !SAMPLE_LAYERS.includes(k) || k in this.samples);
     if (want('rain')) this._buildRain();
     if (want('wind')) this._buildWind();
     if (want('thunder')) this._buildThunder();
@@ -301,6 +305,19 @@ export class Soundscape {
   _buildRain() {
     const n = (this._rain = {});
     n.out = this._gain(0);
+    n.out.connect(this.bedBus);
+
+    if (this.samples.rain) {
+      // Two recordings, each already a seamless loop, crossfaded by Intensity.
+      n.sampled = true;
+      n.light = this._gain();
+      n.heavy = this._gain();
+      this._chain(this._src(this.samples.rain.light), n.light, n.out);
+      this._chain(this._src(this.samples.rain.heavy), n.heavy, n.out);
+      return;
+    }
+
+    // ---- synthesised fallback ----
     n.body = this._gain();
     n.lp = this._bq('lowpass', 8000);
     this._chain(this._src(this.noise.pink), this._bq('highpass', 400), n.lp, n.body, n.out);
@@ -314,12 +331,19 @@ export class Soundscape {
       ampMin: 0.05, ampPow: 3, cluster: 0, tone: 0.5,
     });
     this._chain(this._src(drops), n.drops, n.out);
-    n.out.connect(this.bedBus);
   }
 
   _applyRain() {
     const n = this._rain, r = this.s.rain, i = r.intensity;
     if (!n) return;
+    if (n.sampled) {
+      // Equal-power crossfade. The heavy recording is also louder on file,
+      // so the level rises with intensity as it would outdoors.
+      this._set(n.out.gain, (r.on ? r.vol : 0) * TRIM.rainSampled);
+      this._set(n.light.gain, Math.cos(i * Math.PI / 2));
+      this._set(n.heavy.gain, Math.sin(i * Math.PI / 2));
+      return;
+    }
     this._set(n.out.gain, (r.on ? r.vol : 0) * TRIM.rain);
     this._set(n.body.gain, 0.8 + 3.2 * i * i);
     this._set(n.lp.frequency, 3500 + 8500 * i);
@@ -402,7 +426,7 @@ export class Soundscape {
     this._chain(n.in, conv, this._gain(n.sampled ? 0.15 : 0.6), shelf);
     shelf.connect(n.out);
     n.out.connect(this.eventBus);
-    n.next = this.t0 + 2 + rnd() * this._thunderInterval() * 0.6;
+    n.next = this.ctx.currentTime + 2 + rnd() * this._thunderInterval() * 0.6;
     n.lastFreq = this.s.thunder.freq;
   }
 
@@ -774,6 +798,29 @@ export class Soundscape {
     this._apply();
   }
 
+  // Live: has this layer's recording group resolved (and its layer been built)?
+  has(name) {
+    return name in this.samples;
+  }
+
+  // Live: a recording group finished loading after construction. Build its
+  // layer now and fade it in. `data` is null if the files failed to load.
+  attach(name, data) {
+    if (this.has(name)) return;
+    this.samples[name] = data;
+    const cap = name[0].toUpperCase() + name.slice(1);
+    this._built = false; // set the new layer's starting values directly
+    this[`_build${cap}`]();
+    this[`_apply${cap}`]();
+    this._built = true;
+    const out = this[`_${name}`]?.out;
+    if (out) {
+      const level = out.gain.value;
+      out.gain.value = 0;
+      out.gain.setTargetAtTime(level, this.ctx.currentTime, 0.3);
+    }
+  }
+
   // Live: call a few times a second to keep automation scheduled ahead.
   tick() {
     const now = this.ctx.currentTime;
@@ -798,12 +845,60 @@ export class Soundscape {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class Player {
-  constructor(getSettings, onStrike) {
+  // onPending(layer, isLoading) is called when a layer's recordings start
+  // and finish loading after playback has begun.
+  constructor(getSettings, onStrike, onPending) {
     this.getSettings = getSettings;
     this.onStrike = onStrike;
+    this.onPending = onPending;
     this.playing = false;
     this.loading = false; // true while recordings download on first play
+    this.pending = new Set(); // layers whose recordings are loading
     this.ctx = null;
+  }
+
+  // iOS (every browser there is WebKit) treats Web Audio as "ambient" sound
+  // and mutes it when the ring/silent switch is on silent. Declaring the
+  // page a media player lifts that. Must run inside the Play click.
+  _unmuteIos() {
+    try {
+      if (navigator.audioSession) {
+        navigator.audioSession.type = 'playback'; // iOS 16.4+
+        return;
+      }
+    } catch { /* fall through to the older workaround */ }
+    if (!/iP(hone|ad|od)/.test(navigator.userAgent) &&
+        !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return;
+    // Older iOS: a silent, looping media element puts the whole page into
+    // media playback mode, which Web Audio then shares.
+    const n = 4000, wav = new DataView(new ArrayBuffer(44 + n));
+    const str = (o, s) => { for (let i = 0; i < s.length; i++) wav.setUint8(o + i, s.charCodeAt(i)); };
+    str(0, 'RIFF'); wav.setUint32(4, 36 + n, true); str(8, 'WAVEfmt ');
+    wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
+    wav.setUint32(24, 8000, true); wav.setUint32(28, 8000, true);
+    wav.setUint16(32, 1, true); wav.setUint16(34, 8, true);
+    str(36, 'data'); wav.setUint32(40, n, true);
+    for (let i = 0; i < n; i++) wav.setUint8(44 + i, 128); // 8-bit silence
+    const el = new Audio(URL.createObjectURL(new Blob([wav.buffer], { type: 'audio/wav' })));
+    el.loop = true;
+    el.setAttribute('playsinline', '');
+    el.play().catch(() => {});
+    this._silent = el;
+  }
+
+  // Load recordings for any layer that is switched on and doesn't have them
+  // yet, then build that layer. Until then the layer is simply silent.
+  _ensure(settings) {
+    for (const k of SAMPLE_LAYERS) {
+      if (!settings[k].on || this.sc.has(k) || this.pending.has(k)) continue;
+      this.pending.add(k);
+      this.onPending?.(k, true);
+      loadSamples([k], this.ctx).then((r) => {
+        this.pending.delete(k);
+        this.sc.attach(k, r[k]);
+        this.onPending?.(k, false);
+      });
+    }
   }
 
   async play() {
@@ -811,10 +906,14 @@ export class Player {
       const AC = window.AudioContext || window.webkitAudioContext;
       this.ctx = new AC({ latencyHint: 'playback' });
       this.ctx.resume(); // must be requested inside the click, before any await
+      this._unmuteIos();
       this.loading = true;
-      const samples = await loadSamples(this.ctx);
+      // Only the recordings for layers that are switched on right now.
+      const needed = SAMPLE_LAYERS.filter((k) => this.getSettings()[k].on);
+      const samples = await loadSamples(needed, this.ctx);
       this.loading = false;
       this.sc = new Soundscape(this.ctx, this.getSettings(), { onStrike: this.onStrike, samples });
+      this._ensure(this.getSettings()); // anything switched on while loading
       this.fader = this.ctx.createGain();
       this.fader.gain.value = 0;
       // Safety limiter for live playback only (exports are levelled in
@@ -829,6 +928,7 @@ export class Player {
       this.sc.output.connect(this.fader).connect(lim).connect(this.ctx.destination);
     }
     this.playing = true;
+    this._silent?.play().catch(() => {});
     await this.ctx.resume();
     const t = this.ctx.currentTime;
     this.fader.gain.cancelScheduledValues(t);
@@ -847,11 +947,21 @@ export class Player {
     await sleep(fade * 1000 + 50);
     if (this.playing) return; // resumed during the fade
     clearInterval(this.timer);
+    this._silent?.pause();
     await this.ctx.suspend();
   }
 
+  // iOS stops the audio when the page is backgrounded, a call comes in or
+  // the screen locks, and doesn't restart it by itself. Call this when the
+  // page becomes visible again.
+  recover() {
+    if (this.playing && this.ctx && this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+  }
+
   update(settings) {
-    this.sc?.update(settings);
+    if (!this.sc) return;
+    this.sc.update(settings);
+    this._ensure(settings);
   }
 
   strikeNow() {

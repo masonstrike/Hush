@@ -7,7 +7,10 @@ peak-limited so their sharpest crackles don't dominate the mix.
 
 --- From Freesound (https://freesound.org), CC0, taken from the HQ previews ---
 
-thunder-near-01.mp3  "th_loud.wav" by Pingel                    https://freesound.org/people/Pingel/sounds/2689/
+rain-light.mp3       "Soft Rain in Forest Raindrops fall on leaves" by Borgory  https://freesound.org/people/Borgory/sounds/678435/
+rain-heavy.mp3       "heavey rain.wav" by Walter_Odington       https://freesound.org/people/Walter_Odington/sounds/26220/
+
+thunder-near-01.mp3  "th_loud.wav" by Pingel                   https://freesound.org/people/Pingel/sounds/2689/
 thunder-near-02.mp3  "thunder sharp dry crack 2" by cognito perceptu  https://freesound.org/people/cognito%20perceptu/sounds/721072/
 thunder-near-03.mp3  "Thunder Clap And Rumble #7" by Kinoton    https://freesound.org/people/Kinoton/sounds/760214/
 thunder-near-04.mp3  "Thunderclap" by Fission9                  https://freesound.org/people/Fission9/sounds/534023/
