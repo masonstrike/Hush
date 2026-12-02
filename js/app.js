@@ -258,6 +258,9 @@ const night = {
   el: $('#night'),
   fireEl: document.querySelector('.night-fire'),
   flashEl: document.querySelector('.night-flash'),
+  hintEl: document.querySelector('.night-hint'),
+  themeEl: document.querySelector('meta[name="theme-color"]'),
+  themeDefault: document.querySelector('meta[name="theme-color"]').content,
   flash: 0, // current lightning brightness, 0..1
   flick: 0.5, // current fire flicker, 0..1
   flickTarget: 0.5,
@@ -271,9 +274,26 @@ const night = {
     this.el.hidden = false;
     this.last = performance.now();
     requestAnimationFrame((t) => this.frame(t));
-    // Both are best-effort: not every browser allows them.
-    document.documentElement.requestFullscreen?.().catch(() => {});
+    document.documentElement.classList.add('night-on'); // stops the page scrolling behind
+    this.themeEl.content = '#000000'; // black browser bars where they can't be hidden
+    this.hintEl.textContent = 'Tap anywhere to return';
+    this.hintEl.style.animationDelay = '';
     this.lock();
+
+    // Full screen on the night layer itself, so it fills the display on any
+    // device that allows it. iPhones don't: there the only way to lose the
+    // browser bars is to run the site from the Home Screen.
+    const el = this.el;
+    const standalone = window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches
+      || navigator.standalone === true;
+    try {
+      if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' });
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+      else if (!standalone) {
+        this.hintEl.textContent = 'Tap anywhere to return. For a true full screen, add this site to your Home Screen.';
+        this.hintEl.style.animationDelay = '8s'; // longer to read
+      }
+    } catch { /* refused: the layer still covers the whole page */ }
   },
 
   close() {
@@ -281,9 +301,12 @@ const night = {
     this.active = false;
     this.el.hidden = true;
     this.flash = 0;
+    document.documentElement.classList.remove('night-on');
+    this.themeEl.content = this.themeDefault;
     this.wakeLock?.release().catch(() => {});
     this.wakeLock = null;
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else if (document.webkitFullscreenElement) document.webkitExitFullscreen?.();
   },
 
   // Keep the screen from sleeping while the night screen is showing.
@@ -332,6 +355,7 @@ $('#night-btn').addEventListener('click', () => night.open());
 night.el.addEventListener('click', () => night.close());
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') night.close(); });
 document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) night.close(); });
+document.addEventListener('webkitfullscreenchange', () => { if (!document.webkitFullscreenElement) night.close(); });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') player.recover();
   // The browser drops the wake lock when the page is hidden; take it again.

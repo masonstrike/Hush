@@ -305,37 +305,77 @@ export class Soundscape {
   _buildRain() {
     const n = (this._rain = {});
     n.out = this._gain(0);
-    n.out.connect(this.bedBus);
+    // Wind-driven stage: gusts swell the rain and brighten it (see
+    // _linkWindRain). With no wind it is a plain unity gain and a flat shelf.
+    n.blow = this._gain();
+    n.shelf = this._bq('highshelf', 2500);
+    n.shelf.gain.value = 0;
+    this._chain(n.blow, n.shelf, n.out, this.bedBus);
+    // How strongly the wind's gust and flutter signals reach the rain. These
+    // are user-controlled depths; the gust signal itself belongs to the wind.
+    n.gustToBlow = this._gain(0);
+    n.flutToBlow = this._gain(0);
+    n.gustToShelf = this._gain(0);
+    n.gustToHeavy = this._gain(0);
+    n.gustToBlow.connect(n.blow.gain);
+    n.flutToBlow.connect(n.blow.gain);
+    n.gustToShelf.connect(n.shelf.gain);
 
     if (this.samples.rain) {
       // Two recordings, each already a seamless loop, crossfaded by Intensity.
       n.sampled = true;
       n.light = this._gain();
       n.heavy = this._gain();
-      this._chain(this._src(this.samples.rain.light), n.light, n.out);
-      this._chain(this._src(this.samples.rain.heavy), n.heavy, n.out);
+      this._chain(this._src(this.samples.rain.light), n.light, n.blow);
+      this._chain(this._src(this.samples.rain.heavy), n.heavy, n.blow);
+      n.gustToHeavy.connect(n.heavy.gain);
+      this._linkWindRain();
       return;
     }
 
     // ---- synthesised fallback ----
     n.body = this._gain();
     n.lp = this._bq('lowpass', 8000);
-    this._chain(this._src(this.noise.pink), this._bq('highpass', 400), n.lp, n.body, n.out);
+    this._chain(this._src(this.noise.pink), this._bq('highpass', 400), n.lp, n.body, n.blow);
     n.hiss = this._gain();
-    this._chain(this._src(this.noise.white), this._bq('highpass', 3000, 0.5), n.hiss, n.out);
+    this._chain(this._src(this.noise.white), this._bq('highpass', 3000, 0.5), n.hiss, n.blow);
     n.rumble = this._gain();
-    this._chain(this._src(this.noise.brown), this._bq('lowpass', 220), n.rumble, n.out);
+    this._chain(this._src(this.noise.brown), this._bq('lowpass', 220), n.rumble, n.blow);
     n.drops = this._gain();
     const drops = popsBuffer(this.ctx, {
       seconds: 9.37, rate: 180, fMin: 1800, fMax: 9000, tauMin: 0.0004, tauMax: 0.003,
       ampMin: 0.05, ampPow: 3, cluster: 0, tone: 0.5,
     });
-    this._chain(this._src(drops), n.drops, n.out);
+    this._chain(this._src(drops), n.drops, n.blow);
+    this._linkWindRain();
+  }
+
+  // Feed the wind's gust signals into the rain. Either layer can be built
+  // first (rain may be attached late), so both builders call this.
+  _linkWindRain() {
+    const r = this._rain, w = this._wind;
+    if (!r || !w || r.linked) return;
+    r.linked = true;
+    w.gust.connect(r.gustToBlow);
+    w.gust.connect(r.gustToShelf);
+    w.gust.connect(r.gustToHeavy);
+    w.flut.connect(r.flutToBlow);
   }
 
   _applyRain() {
     const n = this._rain, r = this.s.rain, i = r.intensity;
     if (!n) return;
+    // Wind on rain: a gust (0..1) drives the rain harder and brighter, and
+    // mixes in some of the heavy recording; between gusts it eases back. The
+    // depth follows the wind's volume and harshness, and is zero with no wind.
+    const w = this.s.wind;
+    const d = w.on ? clamp(w.vol * 1.6) * (0.5 + 0.5 * w.harsh) : 0;
+    this._set(n.blow.gain, 1 - 0.5 * d);
+    this._set(n.gustToBlow.gain, 1.0 * d);
+    this._set(n.flutToBlow.gain, 0.2 * d * w.harsh);
+    this._set(n.shelf.gain, -2 * d);
+    this._set(n.gustToShelf.gain, 6 * d);
+    this._set(n.gustToHeavy.gain, 0.15 * d * Math.cos(i * Math.PI / 2));
     if (n.sampled) {
       // Equal-power crossfade. The heavy recording is also louder on file,
       // so the level rises with intensity as it would outdoors.
@@ -374,6 +414,7 @@ export class Soundscape {
     this._chain(n.vca, n.out, this.bedBus);
     n.tSlow = this.t0;
     n.tFast = this.t0;
+    this._linkWindRain();
   }
 
   _applyWind() {

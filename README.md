@@ -16,7 +16,8 @@ Built for people with tinnitus, and for anyone who sleeps or concentrates better
   - Waves: gentle lapping to heavy surf
   - Insects: one cricket to a full chorus, lower or higher pitch
 - **Presets** such as Close storm, Fire on the beach and Rain on a summer night as starting points.
-- **Night screen** for sleeping: the screen goes black, glows and flickers with the fire, and flashes with thunder. It is off unless you turn it on, and the flashes are dimmed if your device is set to reduce motion.
+- **Wind that moves the rain.** With both on, each gust drives the rain harder and brighter, and it eases off as the gust passes. The stronger and harsher the wind, the bigger the effect.
+- **Night screen** for sleeping: the screen goes black and full screen, glows and flickers with the fire, and flashes with thunder. It is off unless you turn it on, and the flashes are dimmed if your device is set to reduce motion. iPhones do not let a web page go full screen from the browser: add the site to your Home Screen (Share, then Add to Home Screen) and open it from there to lose the browser bars.
 - **Plays indefinitely.** Nothing is a short loop on repeat; timing and variation are generated as it goes.
 - **Tone control** to soften the whole mix if the high end is too sharp.
 - **Sleep timer** that fades out, and settings remembered between visits.
@@ -34,7 +35,7 @@ python -m http.server 8765 --bind 127.0.0.1
 
 Then open http://127.0.0.1:8765/.
 
-To host it, upload `index.html`, `css/`, `js/` and `audio/` to any static web host.
+To host it, upload `index.html`, `manifest.webmanifest`, `css/`, `js/`, `icons/` and `audio/` to any static web host.
 
 ## How the sounds are made
 

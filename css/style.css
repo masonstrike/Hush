@@ -22,7 +22,12 @@ body {
   min-height: 100vh;
 }
 
-main { max-width: 980px; margin: 0 auto; padding: 32px 20px 64px; }
+main {
+  max-width: 980px; margin: 0 auto;
+  /* keep clear of the notch and home bar when run from the Home Screen */
+  padding: calc(32px + env(safe-area-inset-top)) calc(20px + env(safe-area-inset-right))
+    calc(64px + env(safe-area-inset-bottom)) calc(20px + env(safe-area-inset-left));
+}
 
 h1 { margin: 0; font-size: 34px; font-weight: 600; letter-spacing: 0.02em; }
 h2 { margin: 0; font-size: 17px; font-weight: 600; }
@@ -112,8 +117,14 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 4px 0; }
 .bar button { width: 100%; }
 
 /* night screen */
-#night { position: fixed; inset: 0; z-index: 10; background: #000; cursor: pointer; overflow: hidden; }
+#night {
+  position: fixed; inset: 0; z-index: 10; background: #000; cursor: pointer; overflow: hidden;
+  width: 100vw; height: 100vh; height: 100lvh; /* reaches under the phone's browser bars */
+  touch-action: none;
+}
 #night[hidden] { display: none; }
+#night:fullscreen { width: 100%; height: 100%; }
+html.night-on, html.night-on body { overflow: hidden; background: #000; }
 .night-fire, .night-flash { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
 .night-fire {
   background: radial-gradient(ellipse 90% 75% at 50% 100%,
@@ -121,7 +132,8 @@ input[type="range"] { width: 100%; accent-color: var(--accent); margin: 4px 0; }
 }
 .night-flash { background: #dfe8ff; }
 .night-hint {
-  position: absolute; left: 0; right: 0; bottom: 24px; margin: 0; text-align: center;
+  position: absolute; left: 0; right: 0; bottom: calc(24px + env(safe-area-inset-bottom)); margin: 0;
+  padding: 0 24px; text-align: center;
   color: #6b7686; font-size: 14px; animation: hint-out 1s ease 3s forwards;
 }
 @keyframes hint-out { to { opacity: 0; } }
