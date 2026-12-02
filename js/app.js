@@ -413,3 +413,13 @@ $('#download').addEventListener('click', async () => {
 
 render();
 syncPlayUi();
+
+// Keep the site and its recordings on the device (see sw.js): recordings
+// download once, and the site works offline. Not on a local dev server,
+// where stored copies would get in the way, unless the address has ?sw.
+if ('serviceWorker' in navigator) {
+  const local = ['localhost', '127.0.0.1'].includes(location.hostname);
+  if (!local || new URLSearchParams(location.search).has('sw')) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+}

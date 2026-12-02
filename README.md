@@ -35,11 +35,11 @@ python -m http.server 8765 --bind 127.0.0.1
 
 Then open http://127.0.0.1:8765/.
 
-To host it, upload `index.html`, `manifest.webmanifest`, `css/`, `js/`, `icons/` and `audio/` to any static web host.
+To host it, upload `index.html`, `manifest.webmanifest`, `sw.js`, `css/`, `js/`, `icons/` and `audio/` to any static web host.
 
 ## How the sounds are made
 
-Rain, thunder, fire and waves are real recordings, because synthesis could not make them convincing. Wind and insects are synthesised in the browser with the Web Audio API, which is what lets you shape the gusts and the cricket pitch. Each layer's recordings are only downloaded when you switch that layer on.
+Rain, thunder, fire and waves are real recordings, because synthesis could not make them convincing. Wind and insects are synthesised in the browser with the Web Audio API, which is what lets you shape the gusts and the cricket pitch. Playback starts at once: the recordings for the layers you have on download as it plays, and rain and waves use a simple synthesised stand-in for the moment before theirs arrive. The rest are then fetched in the background, and everything is kept on your device, so later visits need no download and the site works offline.
 
 The loop download is rendered slightly longer than the loop itself; whatever is still ringing past the end (a thunder roll, a cricket mid-song) is folded back onto the beginning, and the continuous sounds are crossfaded across the join. It is saved as WAV because MP3 and similar formats add a sliver of silence that would be heard as a gap on every repeat.
 

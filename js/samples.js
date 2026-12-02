@@ -7,8 +7,8 @@
 // audio is large (about 40 MB of memory per 100 s of stereo), so loading
 // everything up front would be wasteful, especially on phones.
 //
-// If a group fails to load it resolves to null. Rain, fire and thunder then
-// fall back to synthesis in the engine; waves has no fallback and is silent.
+// If a group fails to load it resolves to null. Rain, waves, fire and
+// thunder then use their synthesised versions in the engine.
 
 // Layers that use recordings. The group name is the layer's settings key.
 export const SAMPLE_LAYERS = ['rain', 'thunder', 'fire', 'waves'];
@@ -106,4 +106,19 @@ export async function loadSamples(names, ctx) {
     out[name] = await cache[name];
   }));
   return out;
+}
+
+// Download every recording that has not been loaded yet, without decoding
+// it, so the browser (and the service worker's cache) has it ready when its
+// layer is switched on. One file at a time, and not at all if the user has
+// asked the browser to save data.
+export async function prefetchSamples() {
+  if (navigator.connection?.saveData) return;
+  const groups = { waves: Object.values(WAVES), fire: Object.values(FIRE), rain: Object.values(RAIN), thunder: THUNDER.map((t) => t.file) };
+  for (const [name, urls] of Object.entries(groups)) {
+    for (const url of urls) {
+      if (name in cache) break; // being loaded properly now
+      try { await (await fetch(url)).arrayBuffer(); } catch { return; } // offline: stop trying
+    }
+  }
 }

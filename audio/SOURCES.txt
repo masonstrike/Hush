@@ -3,7 +3,9 @@ domain). No attribution is required; this file only records where each one
 came from.
 
 Each was trimmed, levelled and re-encoded to MP3. The fire recordings were also
-peak-limited so their sharpest crackles don't dominate the mix.
+peak-limited so their sharpest crackles don't dominate the mix. Rain and waves
+are cut to about a minute at 112 kbps, fire is 128 kbps and the BigSoundBank
+thunder is 80 kbps mono, to keep downloads small.
 
 --- From Freesound (https://freesound.org), CC0, taken from the HQ previews ---
 

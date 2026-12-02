@@ -10,7 +10,10 @@
 //   eventBus - discrete events with tails (thunder, cricket bouts). On export
 //              these are never faded; their tails wrap around the loop point.
 
-import { loadSamples, SAMPLE_LAYERS } from './samples.js';
+import { loadSamples, prefetchSamples, SAMPLE_LAYERS } from './samples.js';
+
+// Layers with a synthesised stand-in that plays until their recordings arrive.
+const STANDIN = ['rain', 'waves'];
 
 const TAU = Math.PI * 2;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -30,7 +33,7 @@ export const DEFAULT_SETTINGS = {
 
 // Per-layer output trims, balanced by measuring solo offline renders.
 const TRIM = {
-  wind: 0.5, insects: 0.5, waves: 1.0,
+  wind: 0.5, insects: 0.5, waves: 1.0, wavesSynth: 0.55,
   rain: 0.3, rainSampled: 1.2,
   thunder: 0.11, thunderSampled: 1.0, // synthesised fallback / recordings
   fire: 0.5, fireSampled: 1.4,
@@ -244,7 +247,10 @@ export class Soundscape {
     // Offline, layers that are switched off are not built at all. Live, a
     // layer that uses recordings is built only once its group has resolved
     // (to data, or to null if it failed); attach() builds the rest later.
-    const want = (k) => (this.offline ? this.s[k].on : !SAMPLE_LAYERS.includes(k) || k in this.samples);
+    // Rain and waves are the exception: live, they start at once as a
+    // synthesised stand-in, which attach() swaps for the recording.
+    const want = (k) => (this.offline ? this.s[k].on
+      : !SAMPLE_LAYERS.includes(k) || k in this.samples || STANDIN.includes(k));
     if (want('rain')) this._buildRain();
     if (want('wind')) this._buildWind();
     if (want('thunder')) this._buildThunder();
@@ -333,20 +339,22 @@ export class Soundscape {
       return;
     }
 
-    // ---- synthesised fallback ----
+    // ---- synthesised: the stand-in while loading, and the fallback ----
+    n.srcs = [];
+    const src = (b) => { const x = this._src(b); n.srcs.push(x); return x; };
     n.body = this._gain();
     n.lp = this._bq('lowpass', 8000);
-    this._chain(this._src(this.noise.pink), this._bq('highpass', 400), n.lp, n.body, n.blow);
+    this._chain(src(this.noise.pink), this._bq('highpass', 400), n.lp, n.body, n.blow);
     n.hiss = this._gain();
-    this._chain(this._src(this.noise.white), this._bq('highpass', 3000, 0.5), n.hiss, n.blow);
+    this._chain(src(this.noise.white), this._bq('highpass', 3000, 0.5), n.hiss, n.blow);
     n.rumble = this._gain();
-    this._chain(this._src(this.noise.brown), this._bq('lowpass', 220), n.rumble, n.blow);
+    this._chain(src(this.noise.brown), this._bq('lowpass', 220), n.rumble, n.blow);
     n.drops = this._gain();
     const drops = popsBuffer(this.ctx, {
       seconds: 9.37, rate: 180, fMin: 1800, fMax: 9000, tauMin: 0.0004, tauMax: 0.003,
       ampMin: 0.05, ampPow: 3, cluster: 0, tone: 0.5,
     });
-    this._chain(this._src(drops), n.drops, n.blow);
+    this._chain(src(drops), n.drops, n.blow);
     this._linkWindRain();
   }
 
@@ -360,6 +368,12 @@ export class Soundscape {
     w.gust.connect(r.gustToShelf);
     w.gust.connect(r.gustToHeavy);
     w.flut.connect(r.flutToBlow);
+    r.unlink = () => {
+      w.gust.disconnect(r.gustToBlow);
+      w.gust.disconnect(r.gustToShelf);
+      w.gust.disconnect(r.gustToHeavy);
+      w.flut.disconnect(r.flutToBlow);
+    };
   }
 
   _applyRain() {
@@ -700,22 +714,58 @@ export class Soundscape {
 
   // -- waves --
 
-  // Recordings only (see samples.js): two seamless loops, crossfaded.
   _buildWaves() {
     const w = this.samples.waves;
-    if (!w) return;
     const n = (this._waves = {});
     n.out = this._gain(0);
-    n.calm = this._gain();
-    n.surf = this._gain();
-    this._chain(this._src(w.calm), n.calm, n.out);
-    this._chain(this._src(w.surf), n.surf, n.out);
     n.out.connect(this.bedBus);
+
+    if (w) {
+      // Two recordings, each already a seamless loop, crossfaded by Surf.
+      n.sampled = true;
+      n.calm = this._gain();
+      n.surf = this._gain();
+      this._chain(this._src(w.calm), n.calm, n.out);
+      this._chain(this._src(w.surf), n.surf, n.out);
+      return;
+    }
+
+    // ---- synthesised: the stand-in while loading, and the fallback ----
+    // Noise through a low-pass that opens as each wave comes in, plus a hiss
+    // of foam. Two slow sines of unrelated periods make the swell; simple,
+    // since it is normally heard for a second or two before the recording.
+    n.srcs = [];
+    const src = (b) => { const x = this._src(b); n.srcs.push(x); return x; };
+    n.swell = this._gain(); // sum of the two sines, about -0.5..0.5
+    for (const [hz, amt] of [[0.109, 0.34], [0.067, 0.16]]) {
+      const o = this.ctx.createOscillator();
+      o.frequency.value = hz;
+      o.start(this.t0);
+      n.srcs.push(o);
+      this._chain(o, this._gain(amt), n.swell);
+    }
+    n.lp = this._bq('lowpass', 700, 0.5);
+    n.body = this._gain(0.65); // never falls silent between waves
+    n.foam = this._gain(0.55);
+    n.foamLvl = this._gain();
+    n.swellToLp = this._gain(900);
+    n.swell.connect(n.body.gain);
+    n.swell.connect(n.foam.gain);
+    n.swell.connect(n.swellToLp).connect(n.lp.frequency);
+    this._chain(src(this.noise.pink), n.lp, n.body, n.out);
+    this._chain(src(this.noise.white), this._bq('highpass', 2200, 0.5), this._bq('lowpass', 7000, 0.5),
+      n.foam, n.foamLvl, n.out);
   }
 
   _applyWaves() {
     const n = this._waves, w = this.s.waves;
     if (!n) return;
+    if (!n.sampled) {
+      this._set(n.out.gain, (w.on ? w.vol : 0) * TRIM.wavesSynth);
+      this._set(n.lp.frequency, lerp(600, 1100, w.surf));
+      this._set(n.foamLvl.gain, lerp(0.06, 0.2, w.surf));
+      return;
+    }
     this._set(n.out.gain, (w.on ? w.vol : 0) * TRIM.waves);
     // Equal-power crossfade from lapping waves to heavy surf.
     this._set(n.calm.gain, Math.cos(w.surf * Math.PI / 2));
@@ -846,19 +896,34 @@ export class Soundscape {
 
   // Live: a recording group finished loading after construction. Build its
   // layer now and fade it in. `data` is null if the files failed to load.
+  // Rain and waves are already playing as a synthesised stand-in: the
+  // recording fades in over it and the stand-in is retired, or, if the files
+  // failed, the stand-in simply stays as the fallback.
   attach(name, data) {
     if (this.has(name)) return;
     this.samples[name] = data;
+    const old = this[`_${name}`];
+    if (old && !data) return;
     const cap = name[0].toUpperCase() + name.slice(1);
     this._built = false; // set the new layer's starting values directly
     this[`_build${cap}`]();
     this[`_apply${cap}`]();
     this._built = true;
+    const now = this.ctx.currentTime;
     const out = this[`_${name}`]?.out;
     if (out) {
       const level = out.gain.value;
       out.gain.value = 0;
-      out.gain.setTargetAtTime(level, this.ctx.currentTime, 0.3);
+      out.gain.setTargetAtTime(level, now, old ? 0.6 : 0.3);
+    }
+    if (old) {
+      old.out.gain.cancelScheduledValues(now);
+      old.out.gain.setTargetAtTime(0, now, 0.6);
+      setTimeout(() => {
+        old.unlink?.();
+        for (const x of old.srcs ?? []) x.stop();
+        old.out.disconnect();
+      }, 5000);
     }
   }
 
@@ -893,7 +958,7 @@ export class Player {
     this.onStrike = onStrike;
     this.onPending = onPending;
     this.playing = false;
-    this.loading = false; // true while recordings download on first play
+    this.loading = false; // kept for the UI; playback no longer waits for downloads
     this.pending = new Set(); // layers whose recordings are loading
     this.ctx = null;
   }
@@ -928,18 +993,22 @@ export class Player {
   }
 
   // Load recordings for any layer that is switched on and doesn't have them
-  // yet, then build that layer. Until then the layer is simply silent.
+  // yet, then build that layer. Until then rain and waves
+  // play their stand-in and thunder and fire are silent. Returns the loads
+  // it started.
   _ensure(settings) {
+    const started = [];
     for (const k of SAMPLE_LAYERS) {
       if (!settings[k].on || this.sc.has(k) || this.pending.has(k)) continue;
       this.pending.add(k);
       this.onPending?.(k, true);
-      loadSamples([k], this.ctx).then((r) => {
+      started.push(loadSamples([k], this.ctx).then((r) => {
         this.pending.delete(k);
         this.sc.attach(k, r[k]);
         this.onPending?.(k, false);
-      });
+      }));
     }
+    return started;
   }
 
   async play() {
@@ -948,13 +1017,12 @@ export class Player {
       this.ctx = new AC({ latencyHint: 'playback' });
       this.ctx.resume(); // must be requested inside the click, before any await
       this._unmuteIos();
-      this.loading = true;
-      // Only the recordings for layers that are switched on right now.
-      const needed = SAMPLE_LAYERS.filter((k) => this.getSettings()[k].on);
-      const samples = await loadSamples(needed, this.ctx);
-      this.loading = false;
-      this.sc = new Soundscape(this.ctx, this.getSettings(), { onStrike: this.onStrike, samples });
-      this._ensure(this.getSettings()); // anything switched on while loading
+      // Start at once: nothing waits for a download. Recordings for the
+      // layers that are on load now and join in as they arrive (rain and
+      // waves play a synthesised stand-in until then). After those, the rest
+      // are fetched quietly so switching a layer on later is immediate.
+      this.sc = new Soundscape(this.ctx, this.getSettings(), { onStrike: this.onStrike, samples: {} });
+      Promise.all(this._ensure(this.getSettings())).then(() => prefetchSamples());
       this.fader = this.ctx.createGain();
       this.fader.gain.value = 0;
       // Safety limiter for live playback only (exports are levelled in
