@@ -47,6 +47,10 @@
           <option value="120">2 hours</option>
         </select>
       </label>
+      <label class="ctl narrow">
+        <span class="ctl-name">Wake-up</span>
+        <input type="time" id="wake" title="Fades the sound back in at this time, if you played it earlier and the page is still open. Clear it to switch off.">
+      </label>
       <div class="ctl narrow">
         <span class="ctl-name">Night screen</span>
         <button id="night-btn" title="Darkens the screen. It glows with the fire and flashes with thunder.">Turn on</button>
@@ -55,7 +59,39 @@
 
     <section class="presets" id="presets" aria-label="Presets"></section>
 
+    <section class="presets mixes" aria-label="Your mixes">
+      <span class="mixes-label">Your mixes</span>
+      <span id="mixes"></span>
+      <button id="mix-save" class="ghost">+ Save current mix</button>
+      <button id="mix-share" class="ghost">Copy link to this mix</button>
+      <span id="mix-status" class="status" role="status"></span>
+    </section>
+
     <div class="grid" id="layers"></div>
+
+    <section class="focus" id="focus">
+      <header>
+        <h2>Tinnitus focus</h2>
+        <label class="switch"><input type="checkbox" data-focus="on" aria-label="Tinnitus focus on/off"><span></span></label>
+      </header>
+      <p class="sub">Shapes the whole mix around one pitch. Set Pitch to match your tinnitus (the tone button helps), then boost that range so the sounds cover it at a lower overall volume, or soften it if it is uncomfortable. This is a comfort setting, not a treatment.</p>
+      <div class="focus-row">
+        <label class="ctl">
+          <span class="ctl-name">Pitch: <b id="focus-hz"></b></span>
+          <input type="range" min="0" max="100" step="0.5" data-focus="freq">
+          <span class="ends"><i>Low</i><i>High</i></span>
+        </label>
+        <label class="ctl">
+          <span class="ctl-name">Amount</span>
+          <input type="range" min="0" max="100" data-focus="amt">
+          <span class="ends"><i>Soften</i><i>Boost</i></span>
+        </label>
+        <div class="ctl narrow">
+          <span class="ctl-name">Find your pitch</span>
+          <button id="focus-tone" aria-pressed="false" title="Plays a quiet steady tone at the chosen pitch. Move Pitch until it matches what you hear.">Play tone</button>
+        </div>
+      </div>
+    </section>
 
     <section class="export">
       <div>
@@ -76,7 +112,8 @@
 
     <footer class="credits">
       <p>Additional sounds: Joseph SARDIN - <a href="https://BigSoundBank.com" target="_blank" rel="noopener">BigSoundBank.com</a>.
-        Rain by Borgory and Walter_Odington, and close thunder strikes by Pingel, cognito perceptu, Kinoton, Fission9, loganzsound, Yoyodaman234 and TRP, on
+        Rain by Borgory, Walter_Odington, xkeril, Fran Freesound, Breviceps and Petrosilia; close thunder strikes by Pingel, cognito perceptu, Kinoton, Fission9, loganzsound, Yoyodaman234 and TRP;
+        stream by TRP and kyles; frogs by Danjocross; crickets by TRP; owls by sound368 and howebzar; train by skradz, on
         <a href="https://freesound.org" target="_blank" rel="noopener">Freesound</a>.
         All recordings are public domain (CC0).
         <a href="https://github.com/masonstrike/Hush#sound-credits" target="_blank" rel="noopener">Full credits</a></p>

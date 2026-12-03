@@ -35,7 +35,7 @@ h2 { margin: 0; font-size: 17px; font-weight: 600; }
 
 .top { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 
-button, select {
+button, select, input[type="time"] {
   font: inherit;
   color: var(--text);
   background: var(--panel);
@@ -60,7 +60,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 }
 .play[aria-pressed="true"] { background: transparent; color: var(--accent); border-color: var(--accent); }
 
-.bar, .export, .card {
+.bar, .export, .card, .focus {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -74,6 +74,24 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 .presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0; }
 .presets button { border-radius: 999px; padding: 6px 14px; font-size: 14px; }
+.mixes { align-items: center; margin-top: -4px; }
+.mixes-label { font-size: 13px; color: var(--muted); margin-right: 4px; }
+#mixes { display: contents; }
+.mix { display: inline-flex; }
+.mix button:first-child { border-radius: 999px 0 0 999px; padding-right: 10px; }
+.mix .mix-del { border-radius: 0 999px 999px 0; border-left: 0; padding: 6px 10px 6px 8px; color: var(--muted); }
+.presets button.ghost { background: transparent; border-style: dashed; color: var(--muted); }
+.mixes .status { margin: 0; }
+
+.focus { margin-top: 16px; }
+.focus header { display: flex; align-items: center; justify-content: space-between; }
+.focus-row { display: flex; flex-wrap: wrap; gap: 20px; }
+.focus-row .ctl { flex: 1 1 220px; }
+.focus-row .ctl.narrow { flex: 0 0 140px; }
+.focus-row button { width: 100%; }
+.focus.off .focus-row label { opacity: 0.4; }
+.focus-row button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.card select, .bar input[type="time"] { width: 100%; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
 

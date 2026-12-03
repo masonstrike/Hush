@@ -11,7 +11,7 @@
 // Do not put a compressor/limiter in the offline graph: it would break that.
 
 import { Soundscape } from './engine.js';
-import { loadSamples, SAMPLE_LAYERS } from './samples.js';
+import { loadSamples, groupFor, SAMPLE_LAYERS } from './samples.js';
 
 export const SAMPLE_RATE = 44100;
 const TAIL = 36; // s; must exceed the longest event tail (30 s thunder recording + 4.5 s reverb)
@@ -23,7 +23,7 @@ const PEAK = 0.89; // -1 dBFS
 export async function renderLoop(settings, seconds) {
   const sr = SAMPLE_RATE;
   const N = Math.round(seconds * sr);
-  const samples = await loadSamples(SAMPLE_LAYERS.filter((k) => settings[k].on));
+  const samples = await loadSamples(SAMPLE_LAYERS.filter((k) => settings[k].on).map((k) => groupFor(k, settings)));
   const ctx = new OfflineAudioContext(2, N + TAIL * sr, sr);
   const sc = new Soundscape(ctx, settings, { offline: true, loopLen: seconds, tail: TAIL, xfade: XFADE, samples });
   sc.output.connect(ctx.destination);

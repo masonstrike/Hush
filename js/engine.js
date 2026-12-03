@@ -10,7 +10,7 @@
 //   eventBus - discrete events with tails (thunder, cricket bouts). On export
 //              these are never faded; their tails wrap around the loop point.
 
-import { loadSamples, prefetchSamples, SAMPLE_LAYERS } from './samples.js';
+import { loadSamples, prefetchSamples, groupFor, SAMPLE_LAYERS } from './samples.js';
 
 // Layers with a synthesised stand-in that plays until their recordings arrive.
 const STANDIN = ['rain', 'waves'];
@@ -39,20 +39,36 @@ const COMP = {
 };
 const rnd = Math.random;
 
+// Tinnitus focus pitch slider (0..1) to Hz: 500 Hz to 14 kHz.
+export const focusHz = (v) => 500 * Math.pow(14000 / 500, clamp(v));
+
 export const DEFAULT_SETTINGS = {
   master: 0.8,
   tone: 1,
-  rain: { on: true, vol: 0.7, intensity: 0.5 },
+  // Tinnitus focus: a boost or cut centred on a chosen pitch (see _applyFocus).
+  focus: { on: false, freq: 0.6, amt: 0.75 },
+  rain: { on: true, vol: 0.7, intensity: 0.5, surface: 'open' },
   wind: { on: true, vol: 0.45, harsh: 0.3, gust: 0.4 },
-  thunder: { on: true, vol: 0.7, freq: 0.45, dist: 0.5 },
-  fire: { on: false, vol: 0.6, crackle: 0.5 },
+  thunder: { on: true, vol: 0.7, freq: 0.45, dist: 0.5, roll: 0 },
+  fire: { on: false, vol: 0.6, crackle: 0.5, kind: 'hearth' },
   waves: { on: false, vol: 0.6, surf: 0.35 },
   insects: { on: false, vol: 0.5, density: 0.5, pitch: 0.5 },
+  stream: { on: false, vol: 0.6, flow: 0.3 },
+  frogs: { on: false, vol: 0.5, dist: 0.4 },
+  owls: { on: false, vol: 0.5, freq: 0.4, dist: 0.5 },
+  train: { on: false, vol: 0.5, freq: 0.3, dist: 0.6 },
 };
+
+// Every layer, in build order.
+export const LAYER_IDS = ['rain', 'wind', 'thunder', 'fire', 'waves', 'insects', 'stream', 'frogs', 'owls', 'train'];
+
+// Occasional single sounds (owls, train): the usual gap between them in
+// seconds at "How often" 0 and at 1.
+const EVENT_GAP = { owls: [150, 8], train: [600, 40] };
 
 // Per-layer output trims, balanced by measuring solo offline renders.
 const TRIM = {
-  wind: 0.5, insects: 0.5, waves: 1.0, wavesSynth: 0.55,
+  wind: 0.5, insects: 0.5, waves: 1.0, wavesSynth: 0.55, insectsSampled: 1.0, stream: 1.0, frogs: 1.0, owls: 1.0, train: 1.0,
   rain: 0.3, rainSampled: 1.2,
   thunder: 0.11, thunderSampled: 1.0, // synthesised fallback / recordings
   fire: 0.5, fireSampled: 1.4,
@@ -238,13 +254,24 @@ export class Soundscape {
 
     this.bedBus = ctx.createGain();
     this.eventBus = ctx.createGain();
+    // The creatures (insects, frogs, owls) reach their bus through these, so
+    // that a close thunder strike can hush them for a while (see _scare).
+    this.hushBed = ctx.createGain();
+    this.hushBed.connect(this.bedBus);
+    this.hushEv = ctx.createGain();
+    this.hushEv.connect(this.eventBus);
+    this._scares = []; // offline: every scare in the loop
+    this._hush = { low: 1, until: 0 }; // live: the scare in progress
     this.hp = this._bq('highpass', 28, 0.7);
     this.tone = this._bq('lowpass', 20000, 0.5);
     this.master = ctx.createGain();
     this.bedBus.connect(this.hp);
     this.eventBus.connect(this.hp);
     this.hp.connect(this.tone);
-    this.tone.connect(this.master);
+    this.focus = this._bq('peaking', 6000, 2.2);
+    this.focus.gain.value = 0;
+    this.tone.connect(this.focus);
+    this.focus.connect(this.master);
     this.output = this.master;
 
     if (this.offline) {
@@ -269,13 +296,8 @@ export class Soundscape {
     // Rain and waves are the exception: live, they start at once as a
     // synthesised stand-in, which attach() swaps for the recording.
     const want = (k) => (this.offline ? this.s[k].on
-      : !SAMPLE_LAYERS.includes(k) || k in this.samples || STANDIN.includes(k));
-    if (want('rain')) this._buildRain();
-    if (want('wind')) this._buildWind();
-    if (want('thunder')) this._buildThunder();
-    if (want('fire')) this._buildFire();
-    if (want('waves')) this._buildWaves();
-    if (want('insects')) this._buildInsects();
+      : !SAMPLE_LAYERS.includes(k) || groupFor(k, this.s) in this.samples || STANDIN.includes(k));
+    for (const k of LAYER_IDS) if (want(k)) this[`_build${k[0].toUpperCase()}${k.slice(1)}`]();
 
     this._apply();
     this._built = true;
@@ -306,6 +328,12 @@ export class Soundscape {
     return n;
   }
 
+  // The recordings for a layer's current variant (e.g. rain on a roof), or
+  // null/undefined if they failed or have not loaded.
+  _data(layer) {
+    return this.samples[groupFor(layer, this.s)];
+  }
+
   _const(v) {
     const n = this.ctx.createConstantSource();
     n.offset.setValueAtTime(v, this.t0);
@@ -328,7 +356,9 @@ export class Soundscape {
   // -- rain --
 
   _buildRain() {
-    const n = (this._rain = {});
+    const rec = this._data('rain');
+    const n = (this._rain = { srcs: [], group: rec ? groupFor('rain', this.s) : 'synth' });
+    const src = (b) => { const x = this._src(b); n.srcs.push(x); return x; };
     n.out = this._gain(0);
     // Wind-driven stage: gusts swell the rain and brighten it (see
     // _linkWindRain). With no wind it is a plain unity gain and a flat shelf.
@@ -348,21 +378,19 @@ export class Soundscape {
     n.flutToBlow.connect(n.blow.gain);
     n.gustToShelf.connect(n.shelf.gain);
 
-    if (this.samples.rain) {
+    if (rec) {
       // Two recordings, each already a seamless loop, crossfaded by Intensity.
       n.sampled = true;
       n.light = this._gain();
       n.heavy = this._gain();
-      this._chain(this._src(this.samples.rain.light), n.light, n.blow);
-      this._chain(this._src(this.samples.rain.heavy), n.heavy, n.blow);
+      this._chain(src(rec.light), n.light, n.blow);
+      this._chain(src(rec.heavy), n.heavy, n.blow);
       n.gustToHeavy.connect(n.heavy.gain);
       this._linkWindRain();
       return;
     }
 
     // ---- synthesised: the stand-in while loading, and the fallback ----
-    n.srcs = [];
-    const src = (b) => { const x = this._src(b); n.srcs.push(x); return x; };
     n.body = this._gain();
     n.lp = this._bq('lowpass', 8000);
     this._chain(src(this.noise.pink), this._bq('highpass', 400), n.lp, n.body, n.blow);
@@ -547,11 +575,33 @@ export class Soundscape {
     const n = this._thunder, th = this.s.thunder;
     if (!n) return;
     this._set(n.out.gain, (th.on ? th.vol : 0) * (n.sampled ? TRIM.thunderSampled : TRIM.thunder));
-    if (this._built && !this.offline && Math.abs(th.freq - n.lastFreq) > 0.005) {
-      // Timing changed: re-roll the pending strike so the change is heard soon.
+    if (this._built && !this.offline && (Math.abs(th.freq - n.lastFreq) > 0.005 || th.roll !== n.lastRoll)) {
+      // Timing changed: re-roll the pending strike so the change is heard
+      // soon, and start a fresh storm rather than sit out an old quiet spell.
+      n.storm = null;
       n.next = this.ctx.currentTime + 0.5 + rnd() * this._thunderInterval();
     }
     n.lastFreq = th.freq;
+    n.lastRoll = th.roll;
+  }
+
+  // "Comes and goes" (thunder.roll above 0): the storm arrives from far off
+  // with sparse strikes, passes at the set distance, moves away again, and is
+  // followed by a spell with no thunder at all; then the next one rolls in.
+  // Live: where the storm is at time t. Returns { edge } (0 at its height, 1
+  // at its far edges) or { resume } (the time the next storm starts) during a
+  // quiet spell.
+  _stormAt(t) {
+    const n = this._thunder, roll = this.s.thunder.roll;
+    if (!roll) return { edge: 0 };
+    const make = (start) => ({ start, len: 150 + rnd() * 180, quiet: roll * (90 + rnd() * 330) });
+    // The first storm is already under way, so thunder is heard soon after Play.
+    if (!n.storm) { n.storm = make(t); n.storm.start -= 0.3 * n.storm.len; }
+    let st = n.storm;
+    if (t >= st.start + st.len + st.quiet) st = n.storm = make(t);
+    const p = t - st.start;
+    if (p > st.len) return { resume: st.start + st.len + st.quiet };
+    return { edge: 1 - Math.sin(Math.PI * p / st.len) };
   }
 
   _schedThunder(until) {
@@ -560,8 +610,11 @@ export class Soundscape {
     const now = this.ctx.currentTime;
     if (!th.on) { n.next = Math.max(n.next, now + 2); return; }
     while (n.next < until) {
-      this.strike(Math.max(n.next, now + 0.05));
-      n.next = Math.max(n.next, now) + this._thunderInterval();
+      const t = Math.max(n.next, now + 0.05), st = this._stormAt(t);
+      if (st.resume !== undefined) { n.next = st.resume + rnd() * 8; continue; } // quiet spell
+      this.strike(t, st.edge);
+      // Strikes are sparser while the storm is still far off or leaving.
+      n.next = t + this._thunderInterval() * (1 + 1.5 * th.roll * st.edge);
     }
   }
 
@@ -572,20 +625,29 @@ export class Soundscape {
     if (!n) return;
     const L = this.loopLen;
     const mean = 90 * Math.pow(0.07, this.s.thunder.freq);
+    // With "Comes and goes", the loop holds one storm passing through, with
+    // the quiet spell split between the end of the file and its start.
+    const roll = this.s.thunder.roll, A = L * (1 - 0.55 * roll), a0 = (L - A) / 2;
     const times = [];
-    let t = rnd() * Math.min(mean, L * 0.5);
-    while (t < L) { times.push(t); t += this._thunderInterval(); }
-    if (times.length > 1 && L - times[times.length - 1] + times[0] < mean * 0.4) times.pop();
-    for (const x of times) this.strike(x);
+    let t = a0 + rnd() * Math.min(mean, A * 0.5);
+    while (t < a0 + A) {
+      const edge = roll ? 1 - Math.sin(Math.PI * (t - a0) / A) : 0;
+      times.push([t, edge]);
+      t += this._thunderInterval() * (1 + 1.5 * roll * edge);
+    }
+    if (!roll && times.length > 1 && L - times[times.length - 1][0] + times[0][0] < mean * 0.4) times.pop();
+    for (const [x, edge] of times) this.strike(x, edge);
   }
 
   // One thunder strike at time t. Nodes are created per strike and discarded.
-  strike(t = this.ctx.currentTime + 0.05) {
+  // `edge` (0..1) pushes the strike farther away: see _stormAt.
+  strike(t = this.ctx.currentTime + 0.05, edge = 0) {
     const n = this._thunder;
     if (!n) return;
     const c = this.ctx;
-    const d = clamp(this.s.thunder.dist + (rnd() - 0.5) * 0.4);
+    const d = clamp(this.s.thunder.dist + 0.6 * this.s.thunder.roll * edge + (rnd() - 0.5) * 0.4);
     const near = 1 - d;
+    this._scare(t, near);
     const pan = c.createStereoPanner();
     pan.pan.value = (rnd() * 2 - 1) * 0.6;
     pan.connect(n.in);
@@ -674,19 +736,21 @@ export class Soundscape {
   // -- fire --
 
   _buildFire() {
-    const n = (this._fire = {});
+    const rec = this._data('fire');
+    const n = (this._fire = { srcs: [], group: rec ? groupFor('fire', this.s) : 'synth' });
+    const src = (b) => { const x = this._src(b); n.srcs.push(x); return x; };
     n.out = this._gain(0);
     n.out.connect(this.bedBus);
 
-    if (this.samples.fire) {
+    if (rec) {
       // Two fireplace recordings, each already made into a seamless loop.
       // Their lengths differ, so the combination takes a long time to repeat.
       n.sampled = true;
       n.crack = this._gain();
       n.bodyLp = this._bq('lowpass', 16000, 0.5);
       n.body = this._gain();
-      this._chain(this._src(this.samples.fire.body), n.bodyLp, n.body, n.out);
-      this._chain(this._src(this.samples.fire.crackle), n.crack, n.out);
+      this._chain(src(rec.body), n.bodyLp, n.body, n.out);
+      this._chain(src(rec.crackle), n.crack, n.out);
       return;
     }
 
@@ -776,7 +840,7 @@ export class Soundscape {
 
   _buildWaves() {
     const w = this.samples.waves;
-    const n = (this._waves = {});
+    const n = (this._waves = { group: w ? 'waves' : 'synth' });
     n.out = this._gain(0);
     n.out.connect(this.bedBus);
 
@@ -845,10 +909,25 @@ export class Soundscape {
   _buildInsects() {
     const c = this.ctx;
     const n = (this._insects = {});
+    const rec = this._data('insects');
+    if (rec) {
+      // Recordings: one cricket close by, and a full night chorus. Density
+      // crossfades between them; Pitch changes the playback speed.
+      n.sampled = true;
+      n.out = this._gain(0);
+      n.out.connect(this.hushBed);
+      n.single = this._gain();
+      n.chorus = this._gain();
+      n.srcs = [this._src(rec.single), this._src(rec.chorus)];
+      this._chain(n.srcs[0], n.single, n.out);
+      this._chain(n.srcs[1], n.chorus, n.out);
+      return;
+    }
+    // ---- synthesised fallback ----
     n.evOut = this._gain(0);
-    n.evOut.connect(this.eventBus);
+    n.evOut.connect(this.hushEv);
     n.bedOut = this._gain(0);
-    n.bedOut.connect(this.bedBus);
+    n.bedOut.connect(this.hushBed);
 
     // Individual crickets, nearest first. Each sings in bouts (see _bout).
     const dist = [1, 0.7, 0.5, 0.4, 0.3, 0.25];
@@ -886,6 +965,13 @@ export class Soundscape {
   _applyInsects() {
     const n = this._insects, s = this.s.insects;
     if (!n) return;
+    if (n.sampled) {
+      this._set(n.out.gain, (s.on ? s.vol : 0) * TRIM.insectsSampled);
+      this._set(n.single.gain, Math.cos(s.density * Math.PI / 2));
+      this._set(n.chorus.gain, Math.sin(s.density * Math.PI / 2));
+      for (const x of n.srcs) this._set(x.playbackRate, 0.84 + 0.32 * s.pitch);
+      return;
+    }
     const lvl = (s.on ? s.vol : 0) * TRIM.insects * tab(COMP.insects, s.density);
     const rate = 0.72 + 0.56 * s.pitch; // pitch and chirp speed move together
     this._set(n.evOut.gain, lvl);
@@ -908,7 +994,7 @@ export class Soundscape {
 
   _schedInsects(until) {
     const n = this._insects;
-    if (!n) return;
+    if (!n || n.sampled) return;
     const now = this.ctx.currentTime;
     for (const k of n.crickets) {
       while (k.t < until) {
@@ -924,7 +1010,7 @@ export class Soundscape {
   // back to the start), but must end before that cricket's first bout begins.
   _schedInsectsLoop() {
     const n = this._insects;
-    if (!n) return;
+    if (!n || n.sampled) return;
     const L = this.loopLen;
     for (const k of n.crickets) {
       const s0 = rnd() * 6;
@@ -938,53 +1024,255 @@ export class Soundscape {
     }
   }
 
+  // -- stream --
+
+  // Recordings only: a trickling brook and a rushing river, crossfaded.
+  _buildStream() {
+    const rec = this._data('stream');
+    if (!rec) return;
+    const n = (this._stream = { group: 'stream' });
+    n.out = this._gain(0);
+    n.calm = this._gain();
+    n.rush = this._gain();
+    this._chain(this._src(rec.calm), n.calm, n.out);
+    this._chain(this._src(rec.rush), n.rush, n.out);
+    n.out.connect(this.bedBus);
+  }
+
+  _applyStream() {
+    const n = this._stream, s = this.s.stream;
+    if (!n) return;
+    this._set(n.out.gain, (s.on ? s.vol : 0) * TRIM.stream);
+    this._set(n.calm.gain, Math.cos(s.flow * Math.PI / 2));
+    this._set(n.rush.gain, Math.sin(s.flow * Math.PI / 2));
+  }
+
+  // -- frogs --
+
+  // Recordings only: one chorus. Distance dulls and softens it.
+  _buildFrogs() {
+    const rec = this._data('frogs');
+    if (!rec) return;
+    const n = (this._frogs = { group: 'frogs' });
+    n.out = this._gain(0);
+    n.lp = this._bq('lowpass', 12000, 0.5);
+    this._chain(this._src(rec.chorus), n.lp, n.out, this.hushBed);
+  }
+
+  _applyFrogs() {
+    const n = this._frogs, s = this.s.frogs;
+    if (!n) return;
+    this._set(n.out.gain, (s.on ? s.vol : 0) * TRIM.frogs * lerp(1.2, 0.85, s.dist));
+    this._set(n.lp.frequency, 12000 * Math.pow(2600 / 12000, s.dist));
+  }
+
+  // -- owls, train: occasional single sounds --
+
+  // Recordings only. Each sound is played once, now and then, on the event
+  // bus; Distance dulls it, quietens it and adds reverb. None may be longer
+  // than about 30 s (the export tail, TAIL in export.js, depends on it).
+  _buildEvents(layer) {
+    const rec = this._data(layer);
+    if (!rec) return;
+    const n = (this[`_${layer}`] = { group: layer, buffers: rec, last: -1, next: null });
+    n.in = this._gain();
+    n.lp = this._bq('lowpass', 8000, 0.5);
+    n.wet = this._gain(0.2);
+    n.out = this._gain(0);
+    const conv = this.ctx.createConvolver();
+    conv.buffer = (this._eventIR ??= reverbIR(this.ctx, 3));
+    this._chain(n.in, n.lp, n.out, layer === 'owls' ? this.hushEv : this.eventBus);
+    this._chain(n.lp, conv, n.wet, n.out);
+  }
+
+  _applyEvents(layer) {
+    const n = this[`_${layer}`], s = this.s[layer];
+    if (!n) return;
+    this._set(n.out.gain, (s.on ? s.vol : 0) * TRIM[layer] * lerp(1.3, 0.45, s.dist));
+    this._set(n.lp.frequency, 9000 * Math.pow(900 / 9000, s.dist));
+    this._set(n.wet.gain, lerp(0.02, 0.35, s.dist));
+  }
+
+  _eventGap(layer, random = true) {
+    const [a, b] = EVENT_GAP[layer];
+    return a * Math.pow(b / a, this.s[layer].freq) * (random ? 0.5 + rnd() : 1);
+  }
+
+  // Pick a recording (not the same one twice running) and play it at `t`.
+  _pickEvent(layer) {
+    const n = this[`_${layer}`];
+    let i;
+    do { i = Math.floor(rnd() * n.buffers.length); } while (n.buffers.length > 1 && i === n.last);
+    n.last = i;
+    return n.buffers[i];
+  }
+
+  _playEvent(layer, buffer, t) {
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(this[`_${layer}`].in);
+    src.start(t);
+  }
+
+  _schedEvents(layer, until) {
+    const n = this[`_${layer}`], s = this.s[layer];
+    if (!n) return;
+    const now = this.ctx.currentTime;
+    if (!s.on) { n.next = null; return; }
+    // The first one comes fairly soon after switching on, so it can be heard.
+    if (n.next === null) n.next = now + 1 + 0.25 * this._eventGap(layer);
+    // "How often" was moved: don't sit out a long gap chosen at the old setting.
+    if (n.key !== undefined && n.key !== s.freq) n.next = Math.min(n.next, now + 0.5 + this._eventGap(layer));
+    n.key = s.freq;
+    // Owls keep quiet for a while after a close thunder strike.
+    if (layer === 'owls' && n.next < this._hush.until) n.next = this._hush.until + rnd() * 0.3 * this._eventGap(layer);
+    while (n.next < until) {
+      const b = this._pickEvent(layer), t = Math.max(n.next, now + 0.05);
+      this._playEvent(layer, b, t);
+      n.next = t + b.duration + this._eventGap(layer);
+    }
+  }
+
+  // Offline: at least one per loop. A sound may run past the loop point into
+  // the tail (which wraps), but must leave a decent gap before the first one.
+  _schedEventsLoop(layer) {
+    const n = this[`_${layer}`];
+    if (!n) return;
+    const L = this.loopLen, mean = this._eventGap(layer, false);
+    const first = rnd() * Math.min(mean, L * 0.5);
+    let t = first, count = 0;
+    while (t < L) {
+      if (layer === 'owls' && this._hushAt(t) < 0.7) { t += 1; continue; } // scared quiet by thunder
+      const b = this._pickEvent(layer);
+      if (count && t + b.duration + 0.4 * mean > L + first) break;
+      this._playEvent(layer, b, t);
+      count++;
+      t += b.duration + this._eventGap(layer);
+    }
+  }
+
+  _buildOwls() { this._buildEvents('owls'); }
+  _applyOwls() { this._applyEvents('owls'); }
+  _buildTrain() { this._buildEvents('train'); }
+  _applyTrain() { this._applyEvents('train'); }
+
+  // -- thunder scares the creatures --
+
+  // A close strike makes the insects, frogs and owls fall silent, then come
+  // back gradually; the closer the strike, the longer the hush. Distant
+  // rumbles don't bother them. The envelope lives on hushBed/hushEv, apart
+  // from every user-controlled gain.
+  _scare(t, near) {
+    const x = clamp((near - 0.3) / 0.6);
+    if (x <= 0) return;
+    const e = { t, low: lerp(0.5, 0.02, x), hold: lerp(2, 8, x) * (0.8 + 0.4 * rnd()), rise: lerp(5, 12, x) };
+    if (this.offline) { this._scares.push(e); return; }
+    // Live. If an earlier scare is still playing out, never get louder than it.
+    const h = this._hush;
+    const low = t < h.until ? Math.min(e.low, h.low) : e.low;
+    const end = Math.max(t + 0.5 + e.hold + e.rise, h.until);
+    for (const p of [this.hushBed.gain, this.hushEv.gain]) {
+      if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(t);
+      else { const v = p.value; p.cancelScheduledValues(t); p.setValueAtTime(v, t); }
+      p.linearRampToValueAtTime(low, t + 0.5);
+      p.setValueAtTime(low, end - e.rise);
+      p.linearRampToValueAtTime(1, end);
+    }
+    this._hush = { low, until: end };
+  }
+
+  // Offline: the hush level at time t, from every scare in the loop. It
+  // repeats with the loop, so a hush that starts near the end carries on at
+  // the start, and the bed crossfade and wrapped event tails stay consistent.
+  _hushAt(t) {
+    const L = this.loopLen, tt = ((t % L) + L) % L;
+    let v = 1;
+    for (const e of this._scares) {
+      for (const dt of [tt - e.t, tt - e.t + L]) {
+        if (dt < 0) continue;
+        if (dt < 0.5) v = Math.min(v, lerp(1, e.low, dt / 0.5));
+        else if (dt < 0.5 + e.hold) v = Math.min(v, e.low);
+        else if (dt < 0.5 + e.hold + e.rise) v = Math.min(v, lerp(e.low, 1, (dt - 0.5 - e.hold) / e.rise));
+      }
+    }
+    return v;
+  }
+
+  _scareLoop() {
+    if (!this._scares.length) return;
+    const D = this.loopLen + this.tail, n = Math.ceil(D * 10) + 1;
+    const curve = new Float32Array(n);
+    for (let i = 0; i < n; i++) curve[i] = this._hushAt((i / (n - 1)) * D);
+    this.hushBed.gain.setValueCurveAtTime(curve, 0, D);
+    this.hushEv.gain.setValueCurveAtTime(curve, 0, D);
+  }
+
+  // -- tinnitus focus --
+
+  // One peaking band on the whole mix, centred on a pitch the user chooses
+  // (ideally that of their tinnitus): boosted to mask it better at a lower
+  // overall volume, or cut if that region is uncomfortable. Linear, so it is
+  // safe in the export graph.
+  _applyFocus() {
+    const f = this.s.focus;
+    this._set(this.focus.frequency, focusHz(f.freq));
+    this._set(this.focus.gain, f.on ? (f.amt - 0.5) * 24 : 0);
+  }
+
   // -- public --
 
   _apply() {
     const s = this.s;
     this._set(this.master.gain, this.offline ? 1 : s.master);
     this._set(this.tone.frequency, 1200 * Math.pow(20000 / 1200, clamp(s.tone)));
-    this._applyRain();
-    this._applyWind();
-    this._applyThunder();
-    this._applyFire();
-    this._applyWaves();
-    this._applyInsects();
+    this._applyFocus();
+    for (const k of LAYER_IDS) this[`_apply${k[0].toUpperCase()}${k.slice(1)}`]();
   }
 
   update(settings) {
     this.s = structuredClone(settings);
+    // Rain surface or fire type changed: swap to that variant if it is loaded.
+    if (!this.offline) for (const k of ['rain', 'fire']) this._rebuild(k);
     this._apply();
   }
 
-  // Live: has this layer's recording group resolved (and its layer been built)?
-  has(name) {
-    return name in this.samples;
+  // Live: has this group of recordings resolved (loaded, or failed)?
+  has(group) {
+    return group in this.samples;
   }
 
-  // Live: a recording group finished loading after construction. Build its
-  // layer now and fade it in. `data` is null if the files failed to load.
-  // Rain and waves are already playing as a synthesised stand-in: the
-  // recording fades in over it and the stand-in is retired, or, if the files
-  // failed, the stand-in simply stays as the fallback.
-  attach(name, data) {
-    if (this.has(name)) return;
-    this.samples[name] = data;
-    const old = this[`_${name}`];
-    if (old && !data) return;
-    const cap = name[0].toUpperCase() + name.slice(1);
+  // Live: a group of recordings finished loading after construction. `data`
+  // is null if the files failed to load. Any layer currently set to use that
+  // group is built (or rebuilt) from it.
+  attach(group, data) {
+    if (this.has(group)) return;
+    this.samples[group] = data;
+    for (const k of LAYER_IDS) if (groupFor(k, this.s) === group) this._rebuild(k);
+  }
+
+  // Build a layer from the recordings its settings now call for, fading it
+  // in over whatever was playing before: the synthesised stand-in (rain,
+  // waves) or another variant (rain surface, fire type). If those recordings
+  // are not loaded yet, or failed, what is playing is left alone.
+  _rebuild(layer) {
+    const group = groupFor(layer, this.s);
+    if (!(group in this.samples)) return;
+    const data = this.samples[group], old = this[`_${layer}`];
+    if (old && (!data || old.group === group)) return;
+    const cap = layer[0].toUpperCase() + layer.slice(1);
     this._built = false; // set the new layer's starting values directly
     this[`_build${cap}`]();
     this[`_apply${cap}`]();
     this._built = true;
+    const cur = this[`_${layer}`];
+    if (!cur || cur === old) return;
     const now = this.ctx.currentTime;
-    const out = this[`_${name}`]?.out;
-    if (out) {
-      const level = out.gain.value;
-      out.gain.value = 0;
-      out.gain.setTargetAtTime(level, now, old ? 0.6 : 0.3);
+    if (cur.out) {
+      const level = cur.out.gain.value;
+      cur.out.gain.value = 0;
+      cur.out.gain.setTargetAtTime(level, now, old ? 0.6 : 0.3);
     }
-    if (old) {
+    if (old?.out) {
       old.out.gain.cancelScheduledValues(now);
       old.out.gain.setTargetAtTime(0, now, 0.6);
       setTimeout(() => {
@@ -1002,6 +1290,8 @@ export class Soundscape {
     this._schedFire(now + 4);
     this._schedInsects(now + 2);
     this._schedThunder(now + 1); // short lookahead so timing changes apply fast
+    this._schedEvents('owls', now + 1);
+    this._schedEvents('train', now + 1);
   }
 
   // Offline: schedule the entire render up front.
@@ -1010,7 +1300,10 @@ export class Soundscape {
     this._schedWind(end);
     this._schedFire(end);
     this._schedThunderLoop();
+    this._scareLoop(); // after the strikes are known, before the owls are placed
     this._schedInsectsLoop();
+    this._schedEventsLoop('owls');
+    this._schedEventsLoop('train');
   }
 }
 
@@ -1036,16 +1329,13 @@ export class Player {
   // page a media player lifts that. Must run inside the Play click.
   _unmuteIos() {
     try {
-      if (navigator.audioSession) {
-        navigator.audioSession.type = 'playback'; // iOS 16.4+
-        return;
-      }
-    } catch { /* fall through to the older workaround */ }
-    if (!/iP(hone|ad|od)/.test(navigator.userAgent) &&
-        !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return;
-    // Older iOS: a silent, looping media element puts the whole page into
-    // media playback mode, which Web Audio then shares.
-    const n = 4000, wav = new DataView(new ArrayBuffer(44 + n));
+      if (navigator.audioSession) navigator.audioSession.type = 'playback'; // iOS 16.4+
+    } catch { /* older iOS relies on the media element below */ }
+    // A silent, looping media element. On older iOS it puts the page into
+    // media playback mode, which Web Audio then shares. Everywhere, it is
+    // what makes the system treat the page as a player: lock-screen and
+    // headphone controls (Media Session, set up in app.js) need one.
+    const n = 80000, wav = new DataView(new ArrayBuffer(44 + n)); // 10 s
     const str = (o, s) => { for (let i = 0; i < s.length; i++) wav.setUint8(o + i, s.charCodeAt(i)); };
     str(0, 'RIFF'); wav.setUint32(4, 36 + n, true); str(8, 'WAVEfmt ');
     wav.setUint32(16, 16, true); wav.setUint16(20, 1, true); wav.setUint16(22, 1, true);
@@ -1067,52 +1357,82 @@ export class Player {
   _ensure(settings) {
     const started = [];
     for (const k of SAMPLE_LAYERS) {
-      if (!settings[k].on || this.sc.has(k) || this.pending.has(k)) continue;
-      this.pending.add(k);
+      const g = groupFor(k, settings);
+      if (!settings[k].on || this.sc.has(g) || this.pending.has(g)) continue;
+      this.pending.add(g);
       this.onPending?.(k, true);
-      started.push(loadSamples([k], this.ctx).then((r) => {
-        this.pending.delete(k);
-        this.sc.attach(k, r[k]);
+      started.push(loadSamples([g], this.ctx).then((r) => {
+        this.pending.delete(g);
+        this.sc.attach(g, r[g]);
         this.onPending?.(k, false);
       }));
     }
     return started;
   }
 
-  async play() {
-    if (!this.ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      this.ctx = new AC({ latencyHint: 'playback' });
-      this.ctx.resume(); // must be requested inside the click, before any await
-      this._unmuteIos();
-      // Start at once: nothing waits for a download. Recordings for the
-      // layers that are on load now and join in as they arrive (rain and
-      // waves play a synthesised stand-in until then). After those, the rest
-      // are fetched quietly so switching a layer on later is immediate.
-      this.sc = new Soundscape(this.ctx, this.getSettings(), { onStrike: this.onStrike, samples: {} });
-      Promise.all(this._ensure(this.getSettings())).then(() => prefetchSamples());
-      this.fader = this.ctx.createGain();
-      this.fader.gain.value = 0;
-      // Safety limiter for live playback only (exports are levelled in
-      // export.js). It only catches what would clip: a lower threshold
-      // squashes thunder strikes and takes away their impact.
-      const lim = this.ctx.createDynamicsCompressor();
-      lim.threshold.value = -1.5;
-      lim.knee.value = 0;
-      lim.ratio.value = 20;
-      lim.attack.value = 0.003;
-      lim.release.value = 0.25;
-      this.sc.output.connect(this.fader).connect(lim).connect(this.ctx.destination);
-    }
+  // Create the audio context and graph. Must be called inside a click.
+  _init() {
+    if (this.ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    this.ctx = new AC({ latencyHint: 'playback' });
+    this.ctx.resume(); // must be requested inside the click, before any await
+    this._unmuteIos();
+    // Start at once: nothing waits for a download. Recordings for the
+    // layers that are on load now and join in as they arrive (rain and
+    // waves play a synthesised stand-in until then). After those, the rest
+    // are fetched quietly so switching a layer on later is immediate.
+    this.sc = new Soundscape(this.ctx, this.getSettings(), { onStrike: this.onStrike, samples: {} });
+    Promise.all(this._ensure(this.getSettings())).then(() => prefetchSamples());
+    this.fader = this.ctx.createGain();
+    this.fader.gain.value = 0;
+    // Safety limiter for live playback only (exports are levelled in
+    // export.js). It only catches what would clip: a lower threshold
+    // squashes thunder strikes and takes away their impact.
+    const lim = this.ctx.createDynamicsCompressor();
+    lim.threshold.value = -1.5;
+    lim.knee.value = 0;
+    lim.ratio.value = 20;
+    lim.attack.value = 0.003;
+    lim.release.value = 0.25;
+    this.sc.output.connect(this.fader).connect(lim).connect(this.ctx.destination);
+  }
+
+  // `rise` is the fade-in time constant in seconds: the default is a quick
+  // fade; the wake-up timer passes a long one.
+  async play(rise = 0.4) {
+    this._init();
     this.playing = true;
     this._silent?.play().catch(() => {});
     await this.ctx.resume();
     const t = this.ctx.currentTime;
     this.fader.gain.cancelScheduledValues(t);
-    this.fader.gain.setTargetAtTime(1, t, 0.4);
+    this.fader.gain.setTargetAtTime(1, t, rise);
     clearInterval(this.timer);
     this.sc.tick();
     this.timer = setInterval(() => this.sc.tick(), 400);
+  }
+
+  // A quiet steady tone at the tinnitus focus pitch, to help set that slider
+  // by ear. Bypasses the mix. Call inside a click.
+  testTone(on) {
+    if (on) {
+      this._init();
+      this.ctx.resume();
+      if (this._tone) return;
+      const osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+      osc.frequency.value = focusHz(this.getSettings().focus.freq);
+      g.gain.value = 0;
+      g.gain.setTargetAtTime(0.02 * this.getSettings().master, this.ctx.currentTime, 0.05);
+      osc.connect(g).connect(this.ctx.destination);
+      osc.start();
+      this._tone = { osc, g };
+    } else if (this._tone) {
+      const { osc, g } = this._tone;
+      this._tone = null;
+      g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+      osc.stop(this.ctx.currentTime + 0.4);
+      if (!this.playing) setTimeout(() => { if (!this.playing && !this._tone) this.ctx.suspend(); }, 450);
+    }
   }
 
   async pause(fade = 0.25) {
@@ -1125,7 +1445,7 @@ export class Player {
     if (this.playing) return; // resumed during the fade
     clearInterval(this.timer);
     this._silent?.pause();
-    await this.ctx.suspend();
+    if (!this._tone) await this.ctx.suspend();
   }
 
   // iOS stops the audio when the page is backgrounded, a call comes in or
@@ -1137,6 +1457,7 @@ export class Player {
 
   update(settings) {
     if (!this.sc) return;
+    this._tone?.osc.frequency.setTargetAtTime(focusHz(settings.focus.freq), this.ctx.currentTime, 0.03);
     this.sc.update(settings);
     this._ensure(settings);
   }
