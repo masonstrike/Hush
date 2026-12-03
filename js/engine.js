@@ -18,6 +18,25 @@ const STANDIN = ['rain', 'waves'];
 const TAU = Math.PI * 2;
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
+// Look up x (0..1) in a table of evenly spaced values, interpolating.
+const tab = (t, x) => {
+  const p = clamp(x) * (t.length - 1), i = Math.min(t.length - 2, Math.floor(p));
+  return lerp(t[i], t[i + 1], p - i);
+};
+
+// Loudness compensation, measured at slider positions 0, .25, .5, .75, 1.
+// The character sliders reshape a sound a great deal (filters, which parts
+// are mixed in), and without this each one mostly came across as a volume
+// control. These keep the level change across a slider small and deliberate.
+// Re-measure (see CLAUDE.md) after changing what a slider does.
+const COMP = {
+  windHarsh: [0.47, 0.587, 0.865, 1.092, 1.637],
+  windGust: [1.131, 1.068, 0.959, 0.921, 0.799],
+  rain: [1.4, 1.156, 0.895, 0.789, 0.754],
+  fire: [0.758, 0.901, 1.027, 1.01, 0.974],
+  waves: [0.718, 0.836, 0.964, 1.072, 1.108],
+  insects: [2.113, 0.857, 0.884, 0.871, 0.908],
+};
 const rnd = Math.random;
 
 export const DEFAULT_SETTINGS = {
@@ -316,7 +335,9 @@ export class Soundscape {
     n.blow = this._gain();
     n.shelf = this._bq('highshelf', 2500);
     n.shelf.gain.value = 0;
-    this._chain(n.blow, n.shelf, n.out, this.bedBus);
+    // Weight: thin and light at low Intensity, a low roar at high.
+    n.low = this._bq('lowshelf', 300);
+    this._chain(n.blow, n.low, n.shelf, n.out, this.bedBus);
     // How strongly the wind's gust and flutter signals reach the rain. These
     // are user-controlled depths; the gust signal itself belongs to the wind.
     n.gustToBlow = this._gain(0);
@@ -393,12 +414,14 @@ export class Soundscape {
     if (n.sampled) {
       // Equal-power crossfade. The heavy recording is also louder on file,
       // so the level rises with intensity as it would outdoors.
-      this._set(n.out.gain, (r.on ? r.vol : 0) * TRIM.rainSampled);
+      this._set(n.out.gain, (r.on ? r.vol : 0) * TRIM.rainSampled * tab(COMP.rain, i));
+      this._set(n.low.gain, lerp(-6, 6, i));
       this._set(n.light.gain, Math.cos(i * Math.PI / 2));
       this._set(n.heavy.gain, Math.sin(i * Math.PI / 2));
       return;
     }
     this._set(n.out.gain, (r.on ? r.vol : 0) * TRIM.rain);
+    this._set(n.low.gain, 0);
     this._set(n.body.gain, 0.8 + 3.2 * i * i);
     this._set(n.lp.frequency, 3500 + 8500 * i);
     this._set(n.hiss.gain, 0.01 + 0.12 * i * i);
@@ -416,11 +439,14 @@ export class Soundscape {
     n.flut = this._const(0); // fast flutter, 0..1
     n.bp1 = this._bq('bandpass', 300, 1);
     n.bp2 = this._bq('bandpass', 1100, 3);
+    n.g1 = this._gain();
     n.g2 = this._gain();
     n.g3 = this._gain();
-    this._chain(this._src(this.noise.pink), n.bp1, n.vca);
-    this._chain(this._src(this.noise.pink), n.bp2, n.g2, n.vca);
-    this._chain(this._src(this.noise.brown), this._bq('lowpass', 140), n.g3, n.vca);
+    n.g4 = this._gain(0);
+    this._chain(this._src(this.noise.pink), n.bp1, n.g1, n.vca); // body
+    this._chain(this._src(this.noise.pink), n.bp2, n.g2, n.vca); // whistle
+    this._chain(this._src(this.noise.brown), this._bq('lowpass', 140), n.g3, n.vca); // rumble
+    this._chain(this._src(this.noise.white), this._bq('highpass', 3500, 0.5), n.g4, n.vca); // air
     n.gustToVca = this._gain(); n.gust.connect(n.gustToVca).connect(n.vca.gain);
     n.flutToVca = this._gain(); n.flut.connect(n.flutToVca).connect(n.vca.gain);
     n.gustToF1 = this._gain(); n.gust.connect(n.gustToF1).connect(n.bp1.frequency);
@@ -431,20 +457,47 @@ export class Soundscape {
     this._linkWindRain();
   }
 
+  // Harshness is what the wind is made of: at 0 a low, soft breeze (rumble
+  // and a dull body); at 1 a high, whistling howl with hissing air, the
+  // whistle sweeping up with every gust. Gusts is how it moves: at 0 a steady
+  // flow, at 1 fast, deep surges that almost die away in between. Neither
+  // changes the overall level much (COMP).
   _applyWind() {
-    const n = this._wind, w = this.s.wind, h = w.harsh;
+    const n = this._wind, w = this.s.wind, h = w.harsh, g = w.gust;
     if (!n) return;
-    this._set(n.out.gain, (w.on ? w.vol : 0) * TRIM.wind);
-    this._set(n.gustToVca.gain, 0.4 + 0.9 * h);
-    this._set(n.flutToVca.gain, 0.3 * h);
-    this._set(n.bp1.frequency, 220 + 200 * h);
-    this._set(n.bp1.Q, 0.7 + 1.6 * h);
-    this._set(n.gustToF1.gain, 250 + 650 * h);
-    this._set(n.bp2.frequency, 700 + 500 * h);
-    this._set(n.bp2.Q, 2 + 5 * h);
-    this._set(n.gustToF2.gain, 600 + 1400 * h);
-    this._set(n.g2.gain, 0.05 + 0.9 * h * h);
-    this._set(n.g3.gain, 0.5 + 0.5 * h);
+    this._set(n.out.gain, (w.on ? w.vol : 0) * TRIM.wind * tab(COMP.windHarsh, h) * tab(COMP.windGust, g));
+    // movement
+    this._set(n.vca.gain, lerp(0.75, 0.04, g));
+    this._set(n.gustToVca.gain, lerp(0.08, 1.6, g));
+    this._set(n.flutToVca.gain, lerp(0, 0.4, g));
+    const sweep = 0.3 + 0.7 * g;
+    // tone
+    this._set(n.bp1.frequency, lerp(160, 520, h));
+    this._set(n.bp1.Q, lerp(0.6, 1.6, h));
+    this._set(n.gustToF1.gain, lerp(60, 500, h) * sweep);
+    this._set(n.bp2.frequency, lerp(500, 1500, h));
+    this._set(n.bp2.Q, lerp(1.5, 9, h));
+    this._set(n.gustToF2.gain, lerp(200, 1800, h) * sweep);
+    this._set(n.g1.gain, lerp(1, 0.6, h));
+    this._set(n.g2.gain, 2.5 * Math.pow(h, 1.5));
+    this._set(n.g3.gain, lerp(1.1, 0.2, h));
+    this._set(n.g4.gain, 0.05 * h * h);
+
+    // Live: gusts are scheduled a few seconds ahead, so a slider change
+    // would otherwise only be heard once those had played out. Drop what is
+    // queued and schedule again from now with the new settings.
+    const key = `${h}|${g}`;
+    if (this._built && !this.offline && n.key !== undefined && n.key !== key) {
+      const now = this.ctx.currentTime;
+      for (const p of [n.gust.offset, n.flut.offset]) {
+        if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(now);
+        else { const v = p.value; p.cancelScheduledValues(now); p.setValueAtTime(v, now); }
+      }
+      n.tSlow = n.tFast = now;
+      n.key = key;
+      this._schedWind(now + 4);
+    }
+    n.key = key;
   }
 
   _schedWind(until) {
@@ -454,12 +507,12 @@ export class Soundscape {
     if (n.tSlow < now) n.tSlow = now;
     if (n.tFast < now) n.tFast = now;
     while (n.tSlow < until) {
-      n.tSlow += lerp(8, 2, w.gust) * (0.5 + rnd());
+      n.tSlow += lerp(9, 1.4, w.gust) * (0.5 + rnd());
       const v = Math.pow(rnd(), lerp(1.6, 0.7, w.harsh));
       n.gust.offset.linearRampToValueAtTime(v, n.tSlow);
     }
     while (n.tFast < until) {
-      n.tFast += lerp(1.2, 0.3, w.gust) * (0.5 + rnd());
+      n.tFast += lerp(1.2, 0.25, w.gust) * (0.5 + rnd());
       n.flut.offset.linearRampToValueAtTime(rnd(), n.tFast);
     }
   }
@@ -630,7 +683,9 @@ export class Soundscape {
       // Their lengths differ, so the combination takes a long time to repeat.
       n.sampled = true;
       n.crack = this._gain();
-      this._src(this.samples.fire.body).connect(n.out);
+      n.bodyLp = this._bq('lowpass', 16000, 0.5);
+      n.body = this._gain();
+      this._chain(this._src(this.samples.fire.body), n.bodyLp, n.body, n.out);
       this._chain(this._src(this.samples.fire.crackle), n.crack, n.out);
       return;
     }
@@ -687,8 +742,13 @@ export class Soundscape {
     const n = this._fire, f = this.s.fire;
     if (!n) return;
     if (n.sampled) {
-      this._set(n.out.gain, (f.on ? f.vol : 0) * TRIM.fireSampled);
-      this._set(n.crack.gain, 1.5 * f.crackle);
+      // Crackle: at 0 a low, muffled bed of embers with no snaps; at 1 a
+      // bright, lively fire that spits and pops.
+      const c = f.crackle;
+      this._set(n.out.gain, (f.on ? f.vol : 0) * TRIM.fireSampled * tab(COMP.fire, c));
+      this._set(n.bodyLp.frequency, 900 * Math.pow(16000 / 900, c));
+      this._set(n.body.gain, lerp(1.6, 0.8, c));
+      this._set(n.crack.gain, 1.9 * Math.pow(c, 1.3));
       return;
     }
     this._set(n.out.gain, (f.on ? f.vol : 0) * TRIM.fire);
@@ -725,8 +785,11 @@ export class Soundscape {
       n.sampled = true;
       n.calm = this._gain();
       n.surf = this._gain();
-      this._chain(this._src(w.calm), n.calm, n.out);
-      this._chain(this._src(w.surf), n.surf, n.out);
+      n.lp = this._bq('lowpass', 16000, 0.5);
+      n.low = this._bq('lowshelf', 220);
+      this._chain(this._src(w.calm), n.calm, n.lp);
+      this._chain(this._src(w.surf), n.surf, n.lp);
+      this._chain(n.lp, n.low, n.out);
       return;
     }
 
@@ -766,7 +829,12 @@ export class Soundscape {
       this._set(n.foamLvl.gain, lerp(0.06, 0.2, w.surf));
       return;
     }
-    this._set(n.out.gain, (w.on ? w.vol : 0) * TRIM.waves);
+    // Surf: at 0 small waves heard softly from a distance; at 1 open, heavy
+    // surf with its full hiss and a deep low end. The two recordings are
+    // close in tone on their own, so the filters do much of the work.
+    this._set(n.out.gain, (w.on ? w.vol : 0) * TRIM.waves * tab(COMP.waves, w.surf));
+    this._set(n.lp.frequency, 1400 * Math.pow(18000 / 1400, Math.sqrt(w.surf)));
+    this._set(n.low.gain, lerp(-4, 8, w.surf));
     // Equal-power crossfade from lapping waves to heavy surf.
     this._set(n.calm.gain, Math.cos(w.surf * Math.PI / 2));
     this._set(n.surf.gain, Math.sin(w.surf * Math.PI / 2));
@@ -818,7 +886,7 @@ export class Soundscape {
   _applyInsects() {
     const n = this._insects, s = this.s.insects;
     if (!n) return;
-    const lvl = (s.on ? s.vol : 0) * TRIM.insects;
+    const lvl = (s.on ? s.vol : 0) * TRIM.insects * tab(COMP.insects, s.density);
     const rate = 0.72 + 0.56 * s.pitch; // pitch and chirp speed move together
     this._set(n.evOut.gain, lvl);
     this._set(n.bedOut.gain, lvl);
