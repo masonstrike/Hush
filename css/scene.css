@@ -1,0 +1,56 @@
+/* scene.html: the map you walk around. Loaded after style.css. */
+
+.h1-sub { font-size: 18px; font-weight: 400; color: var(--muted); margin-left: 6px; }
+.sub a { color: var(--accent); white-space: nowrap; }
+
+.scene-wrap { margin-top: 20px; }
+
+#map {
+  display: block; width: 100%; aspect-ratio: 1;
+  /* fit the map and the play button on one screen where possible */
+  max-width: min(100%, calc(100vh - 230px)); min-width: min(100%, 300px);
+  margin: 0 auto;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: #101814;
+  touch-action: none; user-select: none; -webkit-user-select: none; cursor: crosshair;
+}
+
+#map text {
+  font: 500 24px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  fill: #dbe3ee; text-anchor: middle; pointer-events: none;
+  opacity: 0.3; transition: opacity 0.4s;
+  paint-order: stroke; stroke: rgba(8, 12, 10, 0.7); stroke-width: 5px;
+}
+
+.glow { animation: flicker 1.7s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center; }
+.glow.big { animation-duration: 1.3s; }
+@keyframes flicker {
+  0% { opacity: 0.65; transform: scale(0.94); }
+  40% { opacity: 0.95; transform: scale(1.03); }
+  70% { opacity: 0.75; transform: scale(0.98); }
+  100% { opacity: 1; transform: scale(1.06); }
+}
+
+.flow { animation: flow 2.4s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -36; } }
+
+.foam { opacity: 0.5; animation: foam 7s ease-in-out infinite alternate; }
+.foam.f2 { opacity: 0.25; animation-duration: 9s; animation-direction: alternate-reverse; }
+@keyframes foam { from { transform: translateY(-6px); } to { transform: translateY(8px); } }
+
+#you .ring { animation: ring 2.4s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes ring { from { transform: scale(1); opacity: 0.9; } to { transform: scale(2.6); opacity: 0; } }
+#you { pointer-events: none; }
+
+.where { margin: 10px 0 0; text-align: center; color: var(--muted); min-height: 1.5em; }
+
+.scene-page .bar { margin-top: 12px; }
+.scene-page .bar .ctl { flex: 1 1 180px; margin-top: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .glow, .flow, .foam, #you .ring { animation: none; }
+}
+
+@media (max-width: 560px) {
+  #map text { font-size: 36px; }
+}

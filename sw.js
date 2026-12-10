@@ -13,8 +13,8 @@ const SHELL = `hush-shell-${VERSION}`;
 const AUDIO = `hush-audio-${VERSION}`;
 
 const SHELL_FILES = [
-  './', 'index.html', 'manifest.webmanifest', 'css/style.css',
-  'js/app.js', 'js/engine.js', 'js/samples.js', 'js/export.js',
+  './', 'index.html', 'scene.html', 'manifest.webmanifest', 'css/style.css', 'css/scene.css',
+  'js/app.js', 'js/scene.js', 'js/engine.js', 'js/samples.js', 'js/export.js',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
 

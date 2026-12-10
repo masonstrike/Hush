@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0d1117">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Hush">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <title>Hush — walk the scene</title>
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/scene.css">
+</head>
+<body>
+  <main class="scene-page">
+    <nav class="pages" aria-label="Pages"><a href="index.html">Mixer</a><a href="scene.html" aria-current="page">Scene</a></nav>
+    <header class="top">
+      <div>
+        <h1>Hush <span class="h1-sub">scene</span></h1>
+        <p class="sub">Tap or drag on the map to move. You hear what is around you: nearer is louder, and things to your left and right sound that way (best on headphones). Up the map is straight ahead.</p>
+      </div>
+      <button id="play" class="play" aria-pressed="false">Play</button>
+    </header>
+
+    <div class="scene-wrap">
+      <svg id="map" viewBox="0 0 1000 1000" tabindex="0" role="application"
+           aria-label="Map of the scene. Use the arrow keys to move.">
+        <defs>
+          <radialGradient id="g-fire">
+            <stop offset="0" stop-color="#ffb347" stop-opacity=".85"/>
+            <stop offset=".45" stop-color="#e2661c" stop-opacity=".35"/>
+            <stop offset="1" stop-color="#e2661c" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="g-hear">
+            <stop offset="0" stop-color="#6fb3d9" stop-opacity=".22"/>
+            <stop offset="1" stop-color="#6fb3d9" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+
+        <rect width="1000" height="1000" fill="#101814"/>
+        <!-- meadow -->
+        <ellipse cx="770" cy="300" rx="175" ry="135" fill="#17251a"/>
+        <g id="tufts"></g>
+        <!-- woods -->
+        <circle cx="220" cy="330" r="215" fill="#0d1a13"/>
+        <!-- beach and sea -->
+        <path d="M0 822 Q250 800 500 824 T1000 818 V1000 H0Z" fill="#2c2a20"/>
+        <path id="sea" d="M0 862 Q125 846 250 862 T500 862 T750 862 T1000 862 V1000 H0Z" fill="#14354b"/>
+        <path class="foam" d="M0 862 Q125 846 250 862 T500 862 T750 862 T1000 862" fill="none" stroke="#a9cfe2" stroke-width="5"/>
+        <path class="foam f2" d="M0 900 Q125 886 250 900 T500 900 T750 900 T1000 900" fill="none" stroke="#a9cfe2" stroke-width="3"/>
+        <!-- stream -->
+        <path id="stream" d="M520 78 C505 150 470 190 490 240 S560 320 545 380 S610 460 600 520 S545 600 560 660 S625 740 620 790 S640 840 640 862"
+              fill="none" stroke="#24506e" stroke-width="16" stroke-linecap="round"/>
+        <path d="M520 78 C505 150 470 190 490 240 S560 320 545 380 S610 460 600 520 S545 600 560 660 S625 740 620 790 S640 840 640 862"
+              fill="none" stroke="#3f7ea6" stroke-width="3" stroke-dasharray="14 22" class="flow"/>
+        <!-- pond -->
+        <ellipse cx="250" cy="700" rx="82" ry="68" fill="#1d4660"/>
+        <g fill="#2f6b45"><circle cx="222" cy="684" r="9"/><circle cx="276" cy="722" r="8"/><circle cx="262" cy="676" r="6"/><circle cx="228" cy="730" r="7"/></g>
+        <!-- railway -->
+        <g id="rail">
+          <line x1="0" y1="70" x2="1000" y2="70" stroke="#3a3128" stroke-width="22" stroke-dasharray="5 13"/>
+          <line x1="0" y1="63" x2="1000" y2="63" stroke="#7c8794" stroke-width="2.5"/>
+          <line x1="0" y1="77" x2="1000" y2="77" stroke="#7c8794" stroke-width="2.5"/>
+        </g>
+        <g id="trees"></g>
+        <!-- cabin: seen from above, with the hearth on its west wall -->
+        <g id="cabin">
+          <rect x="300" y="440" width="140" height="100" rx="4" fill="#3a2a1f" stroke="#59402e" stroke-width="3"/>
+          <line x1="300" y1="490" x2="440" y2="490" stroke="#59402e" stroke-width="3"/>
+          <rect x="306" y="474" width="20" height="32" fill="#5c5348"/>
+          <circle class="glow" cx="330" cy="490" r="46" fill="url(#g-fire)"/>
+          <rect x="437" y="478" width="6" height="24" fill="#e6b066"/>
+        </g>
+        <!-- camp: fire and tent -->
+        <circle class="glow big" cx="800" cy="600" r="80" fill="url(#g-fire)"/>
+        <g stroke="#6b4a2c" stroke-width="6" stroke-linecap="round"><line x1="788" y1="592" x2="812" y2="608"/><line x1="812" y1="592" x2="788" y2="608"/></g>
+        <circle cx="800" cy="600" r="6" fill="#ffcf7a"/>
+        <g id="tent">
+          <rect x="832" y="528" width="64" height="56" rx="6" fill="#4a5d3c" stroke="#62794f" stroke-width="3"/>
+          <line x1="832" y1="556" x2="896" y2="556" stroke="#62794f" stroke-width="3"/>
+        </g>
+
+        <g class="labels">
+          <text data-l="train" x="760" y="112">Railway</text>
+          <text data-l="owls" x="170" y="205">Woods</text>
+          <text data-l="insects" x="770" y="250">Meadow</text>
+          <text data-l="stream" x="655" y="455">Stream</text>
+          <text data-l="hearth" x="370" y="572">Cabin</text>
+          <text data-l="frogs" x="250" y="800">Pond</text>
+          <text data-l="camp" x="800" y="690">Camp</text>
+          <text data-l="waves" x="500" y="950">Sea</text>
+        </g>
+
+        <!-- you -->
+        <g id="you">
+          <circle r="120" fill="url(#g-hear)"/>
+          <circle class="ring" r="16" fill="none" stroke="#6fb3d9" stroke-width="2"/>
+          <circle r="11" fill="#6fb3d9" stroke="#08131b" stroke-width="3"/>
+          <path d="M0 -24 l6 9 h-12z" fill="#6fb3d9"/>
+        </g>
+        <rect id="flash" width="1000" height="1000" fill="#dfe8ff" opacity="0" pointer-events="none"/>
+      </svg>
+      <p id="where" class="where" role="status"></p>
+    </div>
+
+    <section class="bar">
+      <label class="ctl">
+        <span class="ctl-name">Volume</span>
+        <input type="range" min="0" max="100" data-w="master">
+      </label>
+      <label class="ctl">
+        <span class="ctl-name">Rain</span>
+        <input type="range" min="0" max="100" data-w="rain">
+        <span class="ends"><i>None</i><i>Downpour</i></span>
+      </label>
+      <label class="ctl">
+        <span class="ctl-name">Wind</span>
+        <input type="range" min="0" max="100" data-w="wind">
+        <span class="ends"><i>Still</i><i>Gale</i></span>
+      </label>
+      <label class="ctl">
+        <span class="ctl-name">Thunder</span>
+        <input type="range" min="0" max="100" data-w="thunder">
+        <span class="ends"><i>None</i><i>Overhead, often</i></span>
+      </label>
+    </section>
+
+    <footer class="credits">
+      <p>The weather is the same everywhere on the map; everything else has a place. Tone and tinnitus focus follow what you set in the <a href="index.html">mixer</a>.
+        Sound credits are listed there too.</p>
+    </footer>
+  </main>
+  <script type="module" src="js/scene.js"></script>
+</body>
+</html>

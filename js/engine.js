@@ -257,10 +257,27 @@ export class Soundscape {
     // The creatures (insects, frogs, owls) reach their bus through these, so
     // that a close thunder strike can hush them for a while (see _scare).
     this.hushBed = ctx.createGain();
-    this.hushBed.connect(this.bedBus);
     this.hushEv = ctx.createGain();
-    this.hushEv.connect(this.eventBus);
+    // Everything outdoors except the rain itself goes through these: they
+    // muffle it when the rain is heard from under a roof or inside a tent
+    // (see _applyShelter). The fire is beside the listener and bypasses them.
+    this.outBed = this._bq('lowpass', 20000, 0.5);
+    this.outEv = this._bq('lowpass', 20000, 0.5);
+    this.outBedLvl = ctx.createGain();
+    this.outEvLvl = ctx.createGain();
+    this._chain(this.hushBed, this.outBed, this.outBedLvl, this.bedBus);
+    this._chain(this.hushEv, this.outEv, this.outEvLvl, this.eventBus);
+    // Weather that follows the thunder. rainGush: the rain surges for a while
+    // after a close strike. stormRain/stormWind: with thunder set to come and
+    // go, rain and wind build as the storm arrives and ease as it leaves.
+    // All three carry automation only, never a user setting.
+    this.rainGush = ctx.createGain();
+    this.stormRain = ctx.createGain();
+    this.stormWind = ctx.createGain();
+    this._chain(this.rainGush, this.stormRain, this.bedBus);
+    this.stormWind.connect(this.outBed);
     this._scares = []; // offline: every scare in the loop
+    this._pans = {}; // see _to
     this._hush = { low: 1, until: 0 }; // live: the scare in progress
     this.hp = this._bq('highpass', 28, 0.7);
     this.tone = this._bq('lowpass', 20000, 0.5);
@@ -334,6 +351,22 @@ export class Soundscape {
     return this.samples[groupFor(layer, this.s)];
   }
 
+  // How much rain and wind there is right now (0..1 each), for the layers
+  // that react to the weather.
+  _weather() {
+    const r = this.s.rain, w = this.s.wind;
+    return {
+      rain: r.on ? clamp(r.vol * 1.3) * r.intensity : 0,
+      wind: w.on ? clamp(w.vol * 1.6) * (0.5 + 0.5 * w.harsh) : 0,
+    };
+  }
+
+  // Stop a param's queued automation at time t, keeping its value there.
+  _hold(p, t) {
+    if (p.cancelAndHoldAtTime) p.cancelAndHoldAtTime(t);
+    else { const v = p.value; p.cancelScheduledValues(t); p.setValueAtTime(v, t); }
+  }
+
   _const(v) {
     const n = this.ctx.createConstantSource();
     n.offset.setValueAtTime(v, this.t0);
@@ -344,6 +377,30 @@ export class Soundscape {
   _chain(...nodes) {
     for (let i = 0; i < nodes.length - 1; i++) nodes[i].connect(nodes[i + 1]);
     return nodes[nodes.length - 1];
+  }
+
+  // Where a layer that has a place sends its output: a stereo panner in
+  // front of `dest`, set from the layer's optional `pan` setting (-1 left to
+  // 1 right; the scene page uses it, the mixer leaves it at 0). Forced to
+  // stereo so that at 0 it passes mono and stereo sound through unchanged.
+  // Linear, so it is safe in the export graph.
+  _to(layer, dest) {
+    if (!this.ctx.createStereoPanner) return dest;
+    const key = dest === this.hushEv || dest === this.outEv ? `${layer}|ev` : layer;
+    let p = this._pans[key];
+    if (!p) {
+      p = this._pans[key] = this.ctx.createStereoPanner();
+      p.channelCount = 2;
+      p.channelCountMode = 'explicit';
+      p.connect(dest);
+    }
+    return p;
+  }
+
+  _applyPan() {
+    for (const [key, p] of Object.entries(this._pans)) {
+      this._set(p.pan, Math.max(-1, Math.min(1, this.s[key.split('|')[0]].pan ?? 0)));
+    }
   }
 
   // User-controlled params only. Params driven by scheduled automation
@@ -367,7 +424,7 @@ export class Soundscape {
     n.shelf.gain.value = 0;
     // Weight: thin and light at low Intensity, a low roar at high.
     n.low = this._bq('lowshelf', 300);
-    this._chain(n.blow, n.low, n.shelf, n.out, this.bedBus);
+    this._chain(n.blow, n.low, n.shelf, n.out, this.rainGush);
     // How strongly the wind's gust and flutter signals reach the rain. These
     // are user-controlled depths; the gust signal itself belongs to the wind.
     n.gustToBlow = this._gain(0);
@@ -425,6 +482,16 @@ export class Soundscape {
     };
   }
 
+  // Same idea for the fire (see _buildFire).
+  _linkWindFire() {
+    const f = this._fire, w = this._wind;
+    if (!f || !w || f.linked || !f.flare) return;
+    f.linked = true;
+    w.gust.connect(f.gustToFlare);
+    w.gust.connect(f.gustToCrack);
+    f.unlink = () => { w.gust.disconnect(f.gustToFlare); w.gust.disconnect(f.gustToCrack); };
+  }
+
   _applyRain() {
     const n = this._rain, r = this.s.rain, i = r.intensity;
     if (!n) return;
@@ -479,10 +546,11 @@ export class Soundscape {
     n.flutToVca = this._gain(); n.flut.connect(n.flutToVca).connect(n.vca.gain);
     n.gustToF1 = this._gain(); n.gust.connect(n.gustToF1).connect(n.bp1.frequency);
     n.gustToF2 = this._gain(); n.gust.connect(n.gustToF2).connect(n.bp2.frequency);
-    this._chain(n.vca, n.out, this.bedBus);
+    this._chain(n.vca, n.out, this.stormWind);
     n.tSlow = this.t0;
     n.tFast = this.t0;
     this._linkWindRain();
+    this._linkWindFire();
   }
 
   // Harshness is what the wind is made of: at 0 a low, soft breeze (rumble
@@ -561,7 +629,7 @@ export class Soundscape {
     // Recordings carry their own space, so they get only a little reverb.
     this._chain(n.in, conv, this._gain(n.sampled ? 0.15 : 0.6), shelf);
     shelf.connect(n.out);
-    n.out.connect(this.eventBus);
+    n.out.connect(this.outEv);
     n.next = this.ctx.currentTime + 2 + rnd() * this._thunderInterval() * 0.6;
     n.lastFreq = this.s.thunder.freq;
   }
@@ -581,8 +649,15 @@ export class Soundscape {
       n.storm = null;
       n.next = this.ctx.currentTime + 0.5 + rnd() * this._thunderInterval();
     }
+    if (this._built && !this.offline && (th.roll !== n.lastRoll || th.on !== n.lastOn)) {
+      // Back to full rain and wind; a new storm, if any, schedules its own.
+      const now = this.ctx.currentTime;
+      n.storm = null;
+      for (const p of [this.stormRain.gain, this.stormWind.gain]) { this._hold(p, now); p.linearRampToValueAtTime(1, now + 4); }
+    }
     n.lastFreq = th.freq;
     n.lastRoll = th.roll;
+    n.lastOn = th.on;
   }
 
   // "Comes and goes" (thunder.roll above 0): the storm arrives from far off
@@ -596,12 +671,29 @@ export class Soundscape {
     if (!roll) return { edge: 0 };
     const make = (start) => ({ start, len: 150 + rnd() * 180, quiet: roll * (90 + rnd() * 330) });
     // The first storm is already under way, so thunder is heard soon after Play.
-    if (!n.storm) { n.storm = make(t); n.storm.start -= 0.3 * n.storm.len; }
+    if (!n.storm) { n.storm = make(t); n.storm.start -= 0.3 * n.storm.len; this._schedStorm(n.storm); }
     let st = n.storm;
-    if (t >= st.start + st.len + st.quiet) st = n.storm = make(t);
+    if (t >= st.start + st.len + st.quiet) { st = n.storm = make(t); this._schedStorm(st); }
     const p = t - st.start;
     if (p > st.len) return { resume: st.start + st.len + st.quiet };
     return { edge: 1 - Math.sin(Math.PI * p / st.len) };
+  }
+
+  // Rain and wind follow the storm: full at its height, eased off at its
+  // edges and through the quiet spell. [rain, wind] levels at the low point.
+  _stormLow() {
+    const roll = this.s.thunder.roll;
+    return [lerp(1, 0.6, roll), lerp(1, 0.5, roll)];
+  }
+
+  _schedStorm(st) {
+    const now = this.ctx.currentTime, mid = st.start + st.len / 2, end = st.start + st.len;
+    const low = this._stormLow();
+    [this.stormRain.gain, this.stormWind.gain].forEach((p, i) => {
+      this._hold(p, now);
+      if (now < mid) p.linearRampToValueAtTime(1, mid);
+      p.linearRampToValueAtTime(low[i], Math.max(end, now + 5));
+    });
   }
 
   _schedThunder(until) {
@@ -637,6 +729,18 @@ export class Soundscape {
     }
     if (!roll && times.length > 1 && L - times[times.length - 1][0] + times[0][0] < mean * 0.4) times.pop();
     for (const [x, edge] of times) this.strike(x, edge);
+    if (roll) {
+      // Rain and wind follow the storm through the loop (see _schedStorm).
+      const D = L + this.tail, m = Math.ceil(D * 4) + 1, low = this._stormLow();
+      [this.stormRain.gain, this.stormWind.gain].forEach((p, i) => {
+        const curve = new Float32Array(m);
+        for (let k = 0; k < m; k++) {
+          const tt = ((k / (m - 1)) * D) % L;
+          curve[k] = low[i] + (1 - low[i]) * Math.sin(Math.PI * clamp((tt - a0) / A));
+        }
+        p.setValueCurveAtTime(curve, 0, D);
+      });
+    }
   }
 
   // One thunder strike at time t. Nodes are created per strike and discarded.
@@ -647,6 +751,10 @@ export class Soundscape {
     const c = this.ctx;
     const d = clamp(this.s.thunder.dist + 0.6 * this.s.thunder.roll * edge + (rnd() - 0.5) * 0.4);
     const near = 1 - d;
+    // Light arrives before sound: live, the flash (onStrike) comes at t and
+    // the thunder follows, later the farther away it is.
+    const flashAt = t;
+    if (!this.offline) t += lerp(0.05, 3.5, d * d);
     this._scare(t, near);
     const pan = c.createStereoPanner();
     pan.pan.value = (rnd() * 2 - 1) * 0.6;
@@ -668,7 +776,7 @@ export class Soundscape {
       src.start(t);
       if (!this.offline) {
         src.onended = () => { src.disconnect(); pan.disconnect(); };
-        this.onStrike?.(t, near);
+        this.onStrike?.(flashAt, near);
       }
       return;
     }
@@ -729,7 +837,7 @@ export class Soundscape {
 
     if (!this.offline) {
       rumble.onended = () => nodes.forEach((x) => x.disconnect());
-      this.onStrike?.(t, near);
+      this.onStrike?.(flashAt, near);
     }
   }
 
@@ -740,7 +848,7 @@ export class Soundscape {
     const n = (this._fire = { srcs: [], group: rec ? groupFor('fire', this.s) : 'synth' });
     const src = (b) => { const x = this._src(b); n.srcs.push(x); return x; };
     n.out = this._gain(0);
-    n.out.connect(this.bedBus);
+    n.out.connect(this._to('fire', this.bedBus));
 
     if (rec) {
       // Two fireplace recordings, each already made into a seamless loop.
@@ -749,8 +857,16 @@ export class Soundscape {
       n.crack = this._gain();
       n.bodyLp = this._bq('lowpass', 16000, 0.5);
       n.body = this._gain();
-      this._chain(src(rec.body), n.bodyLp, n.body, n.out);
-      this._chain(src(rec.crackle), n.crack, n.out);
+      // Wind fans the fire: each gust makes it roar and spit, then it settles.
+      n.flare = this._gain();
+      n.gustToFlare = this._gain(0);
+      n.gustToCrack = this._gain(0);
+      n.gustToFlare.connect(n.flare.gain);
+      n.gustToCrack.connect(n.crack.gain);
+      this._chain(src(rec.body), n.bodyLp, n.body, n.flare);
+      this._chain(src(rec.crackle), n.crack, n.flare);
+      n.flare.connect(n.out);
+      this._linkWindFire();
       return;
     }
 
@@ -813,6 +929,10 @@ export class Soundscape {
       this._set(n.bodyLp.frequency, 900 * Math.pow(16000 / 900, c));
       this._set(n.body.gain, lerp(1.6, 0.8, c));
       this._set(n.crack.gain, 1.9 * Math.pow(c, 1.3));
+      const d = this._weather().wind;
+      this._set(n.flare.gain, 1 - 0.3 * d);
+      this._set(n.gustToFlare.gain, 0.7 * d);
+      this._set(n.gustToCrack.gain, 0.9 * d * c);
       return;
     }
     this._set(n.out.gain, (f.on ? f.vol : 0) * TRIM.fire);
@@ -842,7 +962,7 @@ export class Soundscape {
     const w = this.samples.waves;
     const n = (this._waves = { group: w ? 'waves' : 'synth' });
     n.out = this._gain(0);
-    n.out.connect(this.bedBus);
+    n.out.connect(this._to('waves', this.outBed));
 
     if (w) {
       // Two recordings, each already a seamless loop, crossfaded by Surf.
@@ -915,7 +1035,7 @@ export class Soundscape {
       // crossfades between them; Pitch changes the playback speed.
       n.sampled = true;
       n.out = this._gain(0);
-      n.out.connect(this.hushBed);
+      n.out.connect(this._to('insects', this.hushBed));
       n.single = this._gain();
       n.chorus = this._gain();
       n.srcs = [this._src(rec.single), this._src(rec.chorus)];
@@ -925,9 +1045,9 @@ export class Soundscape {
     }
     // ---- synthesised fallback ----
     n.evOut = this._gain(0);
-    n.evOut.connect(this.hushEv);
+    n.evOut.connect(this._to('insects', this.hushEv));
     n.bedOut = this._gain(0);
-    n.bedOut.connect(this.hushBed);
+    n.bedOut.connect(this._to('insects', this.hushBed));
 
     // Individual crickets, nearest first. Each sings in bouts (see _bout).
     const dist = [1, 0.7, 0.5, 0.4, 0.3, 0.25];
@@ -966,13 +1086,13 @@ export class Soundscape {
     const n = this._insects, s = this.s.insects;
     if (!n) return;
     if (n.sampled) {
-      this._set(n.out.gain, (s.on ? s.vol : 0) * TRIM.insectsSampled);
+      this._set(n.out.gain, (s.on ? s.vol : 0) * TRIM.insectsSampled * this._calm('insects'));
       this._set(n.single.gain, Math.cos(s.density * Math.PI / 2));
       this._set(n.chorus.gain, Math.sin(s.density * Math.PI / 2));
       for (const x of n.srcs) this._set(x.playbackRate, 0.84 + 0.32 * s.pitch);
       return;
     }
-    const lvl = (s.on ? s.vol : 0) * TRIM.insects * tab(COMP.insects, s.density);
+    const lvl = (s.on ? s.vol : 0) * TRIM.insects * tab(COMP.insects, s.density) * this._calm('insects');
     const rate = 0.72 + 0.56 * s.pitch; // pitch and chirp speed move together
     this._set(n.evOut.gain, lvl);
     this._set(n.bedOut.gain, lvl);
@@ -1036,7 +1156,7 @@ export class Soundscape {
     n.rush = this._gain();
     this._chain(this._src(rec.calm), n.calm, n.out);
     this._chain(this._src(rec.rush), n.rush, n.out);
-    n.out.connect(this.bedBus);
+    n.out.connect(this._to('stream', this.outBed));
   }
 
   _applyStream() {
@@ -1056,13 +1176,13 @@ export class Soundscape {
     const n = (this._frogs = { group: 'frogs' });
     n.out = this._gain(0);
     n.lp = this._bq('lowpass', 12000, 0.5);
-    this._chain(this._src(rec.chorus), n.lp, n.out, this.hushBed);
+    this._chain(this._src(rec.chorus), n.lp, n.out, this._to('frogs', this.hushBed));
   }
 
   _applyFrogs() {
     const n = this._frogs, s = this.s.frogs;
     if (!n) return;
-    this._set(n.out.gain, (s.on ? s.vol : 0) * TRIM.frogs * lerp(1.2, 0.85, s.dist));
+    this._set(n.out.gain, (s.on ? s.vol : 0) * TRIM.frogs * lerp(1.2, 0.85, s.dist) * this._calm('frogs'));
     this._set(n.lp.frequency, 12000 * Math.pow(2600 / 12000, s.dist));
   }
 
@@ -1081,21 +1201,24 @@ export class Soundscape {
     n.out = this._gain(0);
     const conv = this.ctx.createConvolver();
     conv.buffer = (this._eventIR ??= reverbIR(this.ctx, 3));
-    this._chain(n.in, n.lp, n.out, layer === 'owls' ? this.hushEv : this.eventBus);
+    this._chain(n.in, n.lp, n.out, this._to(layer, layer === 'owls' ? this.hushEv : this.outEv));
     this._chain(n.lp, conv, n.wet, n.out);
   }
 
   _applyEvents(layer) {
     const n = this[`_${layer}`], s = this.s[layer];
     if (!n) return;
-    this._set(n.out.gain, (s.on ? s.vol : 0) * TRIM[layer] * lerp(1.3, 0.45, s.dist));
+    this._set(n.out.gain, (s.on ? s.vol : 0) * TRIM[layer] * lerp(1.3, 0.45, s.dist) * this._calm(layer));
     this._set(n.lp.frequency, 9000 * Math.pow(900 / 9000, s.dist));
     this._set(n.wet.gain, lerp(0.02, 0.35, s.dist));
   }
 
   _eventGap(layer, random = true) {
     const [a, b] = EVENT_GAP[layer];
-    return a * Math.pow(b / a, this.s[layer].freq) * (random ? 0.5 + rnd() : 1);
+    // Owls call less often in rain and wind.
+    const { rain, wind } = this._weather();
+    const weather = layer === 'owls' ? 1 + 2 * rain + 1.5 * wind : 1;
+    return a * Math.pow(b / a, this.s[layer].freq) * weather * (random ? 0.5 + rnd() : 1);
   }
 
   // Pick a recording (not the same one twice running) and play it at `t`.
@@ -1156,6 +1279,30 @@ export class Soundscape {
   _buildTrain() { this._buildEvents('train'); }
   _applyTrain() { this._applyEvents('train'); }
 
+  // -- the creatures and the weather --
+
+  // How lively a creature layer is in the current rain and wind (a level
+  // factor). Insects and owls quieten in both; frogs like rain, up to a
+  // point, and mind the wind less. The train is not a creature.
+  _calm(layer) {
+    const { rain, wind } = this._weather();
+    if (layer === 'insects') return (1 - 0.6 * rain) * (1 - 0.4 * wind);
+    if (layer === 'owls') return (1 - 0.3 * rain) * (1 - 0.2 * wind);
+    if (layer === 'frogs') return (1 + 0.3 * clamp(rain * 2.5) - 0.3 * clamp(rain * 2 - 1)) * (1 - 0.25 * wind);
+    return 1;
+  }
+
+  // Under a roof or in a tent (the rain's "Heard from"), everything else
+  // outdoors is heard through it: duller and a little quieter.
+  _applyShelter() {
+    // `shelter` (optional, set by the scene page) says where the listener is
+    // even when it is not raining.
+    const where = this.s.shelter ?? (this.s.rain.on ? this.s.rain.surface : 'open');
+    const [hz, lvl] = where === 'roof' ? [3200, 0.75] : where === 'tent' ? [9000, 0.92] : [20000, 1];
+    for (const f of [this.outBed, this.outEv]) this._set(f.frequency, hz);
+    for (const g of [this.outBedLvl, this.outEvLvl]) this._set(g.gain, lvl);
+  }
+
   // -- thunder scares the creatures --
 
   // A close strike makes the insects, frogs and owls fall silent, then come
@@ -1165,8 +1312,14 @@ export class Soundscape {
   _scare(t, near) {
     const x = clamp((near - 0.3) / 0.6);
     if (x <= 0) return;
-    const e = { t, low: lerp(0.5, 0.02, x), hold: lerp(2, 8, x) * (0.8 + 0.4 * rnd()), rise: lerp(5, 12, x) };
+    const e = { t, low: lerp(0.5, 0.02, x), hold: lerp(2, 8, x) * (0.8 + 0.4 * rnd()), rise: lerp(5, 12, x), gush: 0.35 * x };
     if (this.offline) { this._scares.push(e); return; }
+    // The rain surges a moment after the strike, then settles over a while.
+    const g = this.rainGush.gain;
+    this._hold(g, t + 1);
+    g.linearRampToValueAtTime(1 + e.gush, t + 4);
+    g.setValueAtTime(1 + e.gush, t + 9);
+    g.linearRampToValueAtTime(1, t + 24);
     // Live. If an earlier scare is still playing out, never get louder than it.
     const h = this._hush;
     const low = t < h.until ? Math.min(e.low, h.low) : e.low;
@@ -1198,10 +1351,26 @@ export class Soundscape {
     return v;
   }
 
+  // Offline: the rain surge at time t (see _scare), repeating with the loop.
+  _gushAt(t) {
+    const L = this.loopLen, tt = ((t % L) + L) % L;
+    let v = 1;
+    for (const e of this._scares) {
+      for (const dt of [tt - e.t, tt - e.t + L]) {
+        if (dt < 1 || dt > 24) continue;
+        const k = dt < 4 ? (dt - 1) / 3 : dt < 9 ? 1 : (24 - dt) / 15;
+        v = Math.max(v, 1 + e.gush * k);
+      }
+    }
+    return v;
+  }
+
   _scareLoop() {
     if (!this._scares.length) return;
     const D = this.loopLen + this.tail, n = Math.ceil(D * 10) + 1;
-    const curve = new Float32Array(n);
+    const curve = new Float32Array(n), gush = new Float32Array(n);
+    for (let i = 0; i < n; i++) gush[i] = this._gushAt((i / (n - 1)) * D);
+    this.rainGush.gain.setValueCurveAtTime(gush, 0, D);
     for (let i = 0; i < n; i++) curve[i] = this._hushAt((i / (n - 1)) * D);
     this.hushBed.gain.setValueCurveAtTime(curve, 0, D);
     this.hushEv.gain.setValueCurveAtTime(curve, 0, D);
@@ -1226,6 +1395,8 @@ export class Soundscape {
     this._set(this.master.gain, this.offline ? 1 : s.master);
     this._set(this.tone.frequency, 1200 * Math.pow(20000 / 1200, clamp(s.tone)));
     this._applyFocus();
+    this._applyShelter();
+    this._applyPan();
     for (const k of LAYER_IDS) this[`_apply${k[0].toUpperCase()}${k.slice(1)}`]();
   }
 

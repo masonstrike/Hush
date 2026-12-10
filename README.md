@@ -18,7 +18,13 @@ Built for people with tinnitus, and for anyone who sleeps or concentrates better
   - Stream: trickling brook to rushing river
   - Frogs: at the water's edge or across the pond
   - Owls and a passing train: how often they are heard, and how far away
-- **Sounds that react to each other.** Wind gusts drive the rain, and a close thunder strike makes the insects, frogs and owls fall silent for a while before they return.
+- **Sounds that react to each other**, as they would outdoors:
+  - Wind gusts drive the rain harder and fan the fire.
+  - A close thunder strike silences the insects, frogs and owls for a while, and the rain surges after it.
+  - With thunder set to come and go, the rain and wind build as each storm arrives and ease when it has passed.
+  - Insects and owls quieten in rain and wind; frogs get livelier in light rain.
+  - Under a roof or in a tent, everything else outdoors sounds duller, as heard through it.
+  - Lightning comes before its thunder: the further the strike, the longer the wait after the flash.
 - **Presets** such as Close storm, Fire on the beach and Pond at night as starting points.
 - **Your own mixes.** Save the current mix under a name and come back to it, or copy a link that opens it on another device. Mixes are stored in your browser only.
 - **Tinnitus focus.** Boosts or softens the whole mix around one pitch. A test tone helps you match the pitch to your own tinnitus; boosting that range lets the sounds cover it at a lower overall volume. It is a comfort setting, not a treatment.
@@ -31,6 +37,10 @@ Built for people with tinnitus, and for anyone who sleeps or concentrates better
 - **Seamless loop download.** Renders the current mix as a 1, 2, 5 or 10 minute WAV whose end flows straight back into its start, for use in any player set to repeat.
 
 Everything runs in your browser. There is no account, no tracking and no server-side code.
+
+### Walk around a scene
+
+`scene.html` is a second way in: a small map seen from above, with a cabin and its hearth, a campfire and tent, a stream, a pond, a meadow, woods, a railway and the sea. Tap or drag to move, and you hear what is around you. Nearer things are louder, things to your left and right sound that way (headphones help), stepping into the cabin or the tent puts the rain on the roof and muffles what is outside, and the woods take some of the wind. Rain, wind and thunder have their own sliders and are the same everywhere.
 
 ## Running it yourself
 

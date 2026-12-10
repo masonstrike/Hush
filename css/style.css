@@ -32,6 +32,12 @@ main {
 h1 { margin: 0; font-size: 34px; font-weight: 600; letter-spacing: 0.02em; }
 h2 { margin: 0; font-size: 17px; font-weight: 600; }
 .sub { margin: 4px 0 0; color: var(--muted); max-width: 60ch; }
+.sub a { color: var(--accent); white-space: nowrap; }
+
+.pages { display: inline-flex; margin-bottom: 18px; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+.pages a { padding: 7px 20px; color: var(--muted); text-decoration: none; font-size: 14px; }
+.pages a:hover { color: var(--text); }
+.pages a[aria-current="page"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 
 .top { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 
