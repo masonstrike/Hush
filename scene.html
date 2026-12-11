@@ -22,7 +22,7 @@
     <header class="top">
       <div>
         <h1>Hush <span class="h1-sub">scene</span></h1>
-        <p class="sub">Tap or drag on the map to move. You hear what is around you: nearer is louder, and things to your left and right sound that way (best on headphones). Up the map is straight ahead.</p>
+        <p class="sub">Tap or drag on the map to move, or draw a route and be carried along it. You hear what is around you: nearer is louder, and things to your left and right sound that way (best on headphones). Up the map is straight ahead.</p>
       </div>
       <button id="play" class="play" aria-pressed="false">Play</button>
     </header>
@@ -96,6 +96,11 @@
           <text data-l="waves" x="500" y="950">Sea</text>
         </g>
 
+        <!-- the route, if one has been drawn -->
+        <polyline id="route" fill="none" stroke="#e6c27a" stroke-width="4" stroke-dasharray="3 12"
+                  stroke-linecap="round" stroke-linejoin="round" opacity=".8" pointer-events="none"/>
+        <circle id="route-start" r="7" fill="#e6c27a" opacity="0" pointer-events="none"/>
+
         <!-- you -->
         <g id="you">
           <circle r="120" fill="url(#g-hear)"/>
@@ -107,6 +112,37 @@
       </svg>
       <p id="where" class="where" role="status"></p>
     </div>
+
+    <section class="bar route-bar">
+      <div class="ctl narrow">
+        <span class="ctl-name">Route</span>
+        <button id="route-draw" aria-pressed="false" title="Then drag on the map to trace a path. While the sound plays you are carried along it.">Draw a route</button>
+      </div>
+      <div class="ctl narrow">
+        <span class="ctl-name">&nbsp;</span>
+        <button id="route-clear" disabled>Clear route</button>
+      </div>
+      <label class="ctl">
+        <span class="ctl-name">Travel</span>
+        <select id="route-travel">
+          <optgroup label="Keep going round">
+            <option value="loop:120">Loop, 2 minutes a lap</option>
+            <option value="loop:300">Loop, 5 minutes a lap</option>
+            <option value="loop:600">Loop, 10 minutes a lap</option>
+            <option value="loop:1200">Loop, 20 minutes a lap</option>
+          </optgroup>
+          <optgroup label="Go along it once, then fade out">
+            <option value="once:900">Once, over 15 minutes</option>
+            <option value="once:1800">Once, over 30 minutes</option>
+            <option value="once:3600">Once, over 1 hour</option>
+            <option value="once:5400">Once, over 90 minutes</option>
+            <option value="once:7200">Once, over 2 hours</option>
+            <option value="once:14400">Once, over 4 hours</option>
+            <option value="once:28800">Once, over 8 hours</option>
+          </optgroup>
+        </select>
+      </label>
+    </section>
 
     <section class="bar">
       <label class="ctl">

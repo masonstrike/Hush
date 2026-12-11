@@ -45,6 +45,10 @@
 .where { margin: 10px 0 0; text-align: center; color: var(--muted); min-height: 1.5em; }
 
 .scene-page .bar { margin-top: 12px; }
+.scene-page .route-bar .ctl.narrow { flex: 0 0 150px; }
+.route-bar button, .route-bar select { width: 100%; }
+.route-bar button[aria-pressed="true"] { color: var(--accent-ink); background: #e6c27a; border-color: transparent; }
+#map.drawing { cursor: cell; border-color: #e6c27a; }
 .scene-page .bar .ctl { flex: 1 1 180px; margin-top: 0; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -52,5 +56,6 @@
 }
 
 @media (max-width: 560px) {
+  .scene-page .route-bar .ctl.narrow { flex: 1 1 40%; }
   #map text { font-size: 36px; }
 }

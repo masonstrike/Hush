@@ -50,11 +50,14 @@ const STREAM = Array.from({ length: 60 }, (_, i) => {
 // ---------------------------------------------------------------- state --
 
 const scene = { x: 480, y: 500, master: 0.8, rain: 0.4, wind: 0.3, thunder: 0.3 };
+let savedRoute = null, savedTravel = 'loop:300';
 try {
   const mixer = JSON.parse(localStorage.getItem(MIXER_KEY) || '{}');
   if (typeof mixer.master === 'number') scene.master = mixer.master;
   const saved = JSON.parse(localStorage.getItem(SCENE_KEY) || '{}');
   for (const k of Object.keys(scene)) if (Number.isFinite(saved[k])) scene[k] = saved[k];
+  if (Array.isArray(saved.route)) savedRoute = saved.route;
+  if (typeof saved.travel === 'string') savedTravel = saved.travel;
 } catch { /* defaults */ }
 scene.x = clamp(scene.x, 0, 1000);
 scene.y = clamp(scene.y, 0, 1000);
@@ -63,7 +66,8 @@ let saveTimer;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try { localStorage.setItem(SCENE_KEY, JSON.stringify(scene)); } catch { /* ignore */ }
+    const all = { ...scene, travel: travelEl.value, route: route ? route.raw.map(([x, y]) => [Math.round(x), Math.round(y)]) : null };
+    try { localStorage.setItem(SCENE_KEY, JSON.stringify(all)); } catch { /* ignore */ }
   }, 400);
 }
 
@@ -205,7 +209,7 @@ let lastSent = 0, sendTimer;
 function send() {
   state = settingsAt(scene);
   for (const el of document.querySelectorAll('[data-l]')) el.style.opacity = String(0.3 + 0.7 * clamp(heard[el.dataset.l] * 1.5));
-  whereEl.textContent = whereText(scene);
+  whereEl.textContent = whereText(scene) + routeNote();
   const wait = 90 - (performance.now() - lastSent);
   clearTimeout(sendTimer);
   if (wait > 0) { sendTimer = setTimeout(send, wait); return; }
@@ -217,9 +221,13 @@ function send() {
 function syncPlayUi() {
   playBtn.textContent = player.playing ? 'Pause' : 'Play';
   playBtn.setAttribute('aria-pressed', String(player.playing));
+  whereEl.textContent = whereText(scene) + routeNote();
 }
 playBtn.addEventListener('click', async () => {
-  if (player.playing) { const p = player.pause(); syncPlayUi(); await p; } else { const p = player.play(); syncPlayUi(); await p; }
+  if (player.playing) { const p = player.pause(); syncPlayUi(); await p; } else {
+    if (finished) { finished = false; travelled = 0; follow(); }
+    const p = player.play(); syncPlayUi(); await p;
+  }
   syncPlayUi();
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) player.recover(); });
@@ -260,20 +268,174 @@ function pointerPos(e) {
 }
 let dragging = false;
 map.addEventListener('pointerdown', (e) => {
-  dragging = true;
   map.setPointerCapture(e.pointerId);
+  if (drawing) { sketch = [pointerPos(e)]; return; }
+  if (route) { hint('Clear the route to move by hand'); return; }
+  dragging = true;
   walkTo(...pointerPos(e));
 });
-map.addEventListener('pointermove', (e) => { if (dragging) walkTo(...pointerPos(e)); });
-for (const type of ['pointerup', 'pointercancel']) map.addEventListener(type, () => { dragging = false; });
+map.addEventListener('pointermove', (e) => {
+  if (sketch) {
+    const p = pointerPos(e), q = sketch[sketch.length - 1];
+    if (Math.hypot(p[0] - q[0], p[1] - q[1]) < 12) return;
+    sketch.push(p);
+    routeEl.setAttribute('points', sketch.map((v) => v.map((n) => n.toFixed(0)).join(',')).join(' '));
+  } else if (dragging) walkTo(...pointerPos(e));
+});
+for (const type of ['pointerup', 'pointercancel']) {
+  map.addEventListener(type, () => {
+    dragging = false;
+    if (!sketch) return;
+    const pts = sketch;
+    sketch = null;
+    setDrawing(false);
+    if (!setRoute(pts)) { drawRoute(); hint('That route is too short: drag a longer path'); }
+  });
+}
 
 const KEYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 map.addEventListener('keydown', (e) => {
   const k = KEYS[e.key];
   if (!k) return;
   e.preventDefault();
+  if (route) { hint('Clear the route to move by hand'); return; }
   walkTo(target.x + k[0] * 40, target.y + k[1] * 40);
 });
+
+// ---------------------------------------------------------------- route --
+
+// A route is a path traced on the map. While the sound plays the listener is
+// carried along it: round and round (a path that ends near its start is
+// closed into a circuit, any other is walked there and back), or once from
+// start to end over a set time, after which the sound fades out.
+// Progress is counted in playing time on the wall clock, not in animation
+// frames, so it keeps up when the page is in the background.
+const routeEl = document.getElementById('route');
+const startEl = document.getElementById('route-start');
+const drawBtn = document.getElementById('route-draw');
+const clearBtn = document.getElementById('route-clear');
+const travelEl = document.getElementById('route-travel');
+let route = null; // { raw, pts, cum, len, closed }
+let drawing = false, sketch = null;
+let travelled = 0, finished = false; // ms of playing time along the route
+let hintText = '', hintTimer;
+
+function hint(text) {
+  hintText = text;
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => { hintText = ''; send(); }, 2500);
+  send();
+}
+
+function setDrawing(on) {
+  drawing = on;
+  drawBtn.setAttribute('aria-pressed', String(on));
+  drawBtn.textContent = on ? 'Drag on the map…' : route ? 'Redraw route' : 'Draw a route';
+  map.classList.toggle('drawing', on);
+}
+
+function drawRoute() {
+  routeEl.setAttribute('points', route ? route.pts.map((v) => v.map((n) => n.toFixed(0)).join(',')).join(' ') : '');
+  startEl.setAttribute('opacity', route ? '0.9' : '0');
+  if (route) { startEl.setAttribute('cx', route.pts[0][0]); startEl.setAttribute('cy', route.pts[0][1]); }
+  clearBtn.disabled = !route;
+  if (!drawing) setDrawing(false);
+}
+
+// Returns false if the path is too short to be a route.
+function setRoute(raw) {
+  let pts = (raw || []).filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+    .map(([x, y]) => [clamp(x, 10, 990), clamp(y, 10, 990)]);
+  const length = (a) => a.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) : 0), 0);
+  if (pts.length < 2 || length(pts) < 80) return false;
+  const kept = pts;
+  // Round the corners a little (one pass of corner cutting).
+  if (pts.length > 2) {
+    const out = [pts[0]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [a, b] = [pts[i], pts[i + 1]];
+      out.push([lerp(a[0], b[0], 0.25), lerp(a[1], b[1], 0.25)], [lerp(a[0], b[0], 0.75), lerp(a[1], b[1], 0.75)]);
+    }
+    out.push(pts[pts.length - 1]);
+    pts = out;
+  }
+  const a = pts[0], z = pts[pts.length - 1];
+  const closed = Math.hypot(a[0] - z[0], a[1] - z[1]) < 130;
+  if (closed) pts.push(a);
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  route = { raw: kept, pts, cum, len: cum[cum.length - 1], closed };
+  travelled = 0;
+  finished = false;
+  drawRoute();
+  follow();
+  return true;
+}
+
+function clearRoute() {
+  route = null;
+  travelled = 0;
+  finished = false;
+  target.x = scene.x;
+  target.y = scene.y;
+  drawRoute();
+  send();
+}
+
+const travel = () => { const [mode, secs] = travelEl.value.split(':'); return { mode, ms: secs * 1000 }; };
+
+// Put the listener where the route has got to.
+function follow() {
+  if (!route) return;
+  const { mode, ms } = travel();
+  const u = travelled / ms;
+  let d;
+  if (mode === 'once') d = route.len * clamp(u);
+  else if (route.closed) d = route.len * (u % 1);
+  else d = route.len * (1 - Math.abs(1 - 2 * (u % 1))); // there and back
+  let i = 1;
+  while (i < route.cum.length - 1 && route.cum[i] < d) i++;
+  const seg = route.cum[i] - route.cum[i - 1], f = seg ? (d - route.cum[i - 1]) / seg : 0;
+  scene.x = lerp(route.pts[i - 1][0], route.pts[i][0], f);
+  scene.y = lerp(route.pts[i - 1][1], route.pts[i][1], f);
+  target.x = scene.x;
+  target.y = scene.y;
+  place();
+  send();
+}
+
+function routeNote() {
+  if (hintText) return ` · ${hintText}`;
+  if (drawing) return ' · drag on the map to trace your route';
+  if (!route) return '';
+  if (finished) return ' · end of the route';
+  const { mode, ms } = travel();
+  if (mode === 'loop') return player.playing ? ' · following your route' : ' · press Play to follow your route';
+  const left = Math.max(0, ms - travelled) / 60000;
+  const text = left >= 90 ? `${(left / 60).toFixed(1)} hours` : left >= 1.5 ? `${Math.round(left)} minutes` : 'about a minute';
+  return ` · ${text} ${player.playing ? 'left' : 'of route: press Play'}`;
+}
+
+let lastClock = Date.now();
+setInterval(() => {
+  const now = Date.now(), dt = now - lastClock;
+  lastClock = now;
+  if (!route || !player.playing || drawing || finished) return;
+  travelled += dt;
+  follow();
+  const { mode, ms } = travel();
+  if (mode === 'once' && travelled >= ms) {
+    finished = true;
+    player.pause(20).then(syncPlayUi); // a slow fade at the end of the route
+    syncPlayUi();
+    send();
+  }
+}, 200);
+
+drawBtn.addEventListener('click', () => { sketch = null; setDrawing(!drawing); drawRoute(); send(); });
+clearBtn.addEventListener('click', clearRoute);
+travelEl.value = [...travelEl.options].some((o) => o.value === savedTravel) ? savedTravel : 'loop:300';
+travelEl.addEventListener('change', () => { travelled = 0; finished = false; follow(); send(); });
 
 // ------------------------------------------------------------- controls --
 
@@ -311,6 +473,7 @@ for (let i = 0; i < 60; i++) {
 }
 
 place();
+if (!setRoute(savedRoute)) drawRoute();
 send();
 syncPlayUi();
 

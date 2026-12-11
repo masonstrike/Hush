@@ -152,6 +152,21 @@ export async function loadSamples(names, ctx) {
   return out;
 }
 
+// Forget a group's decoded recordings (the engine has let go of them too),
+// so the memory can be reclaimed. It is loaded again if needed later; the
+// files themselves stay in the browser's and the service worker's cache.
+export function dropSamples(name) {
+  delete cache[name];
+}
+
+// Roughly how much memory a group's decoded recordings take, in bytes.
+export function sampleBytes(data) {
+  if (!data) return 0;
+  if (data instanceof AudioBuffer) return data.length * data.numberOfChannels * 4;
+  if (typeof data !== 'object') return 0;
+  return Object.values(data).reduce((a, v) => a + sampleBytes(v), 0);
+}
+
 // Download every recording that has not been loaded yet, without decoding
 // it, so the browser (and the service worker's cache) has it ready when its
 // layer is switched on. One file at a time, and not at all if the user has

@@ -10,10 +10,18 @@
 //   eventBus - discrete events with tails (thunder, cricket bouts). On export
 //              these are never faded; their tails wrap around the loop point.
 
-import { loadSamples, prefetchSamples, groupFor, SAMPLE_LAYERS } from './samples.js';
+import { loadSamples, prefetchSamples, dropSamples, sampleBytes, groupFor, SAMPLE_LAYERS } from './samples.js';
 
 // Layers with a synthesised stand-in that plays until their recordings arrive.
 const STANDIN = ['rain', 'waves'];
+// Unloading recordings that are not in use (Player._unload): the layers and
+// groups it applies to (the long looping ones; thunder, owls and the train
+// are short), the total decoded size above which it starts, and how long a
+// layer must have been off first.
+const UNLOADABLE = ['rain', 'fire', 'waves', 'insects', 'stream', 'frogs'];
+const UNLOAD_GROUPS = ['rain', 'rainRoof', 'rainTent', 'fire', 'fireCamp', 'waves', 'insects', 'stream', 'frogs'];
+const MEM_BUDGET = 150e6;
+const UNLOAD_AFTER = 60e3;
 
 const TAU = Math.PI * 2;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -1034,6 +1042,7 @@ export class Soundscape {
       // Recordings: one cricket close by, and a full night chorus. Density
       // crossfades between them; Pitch changes the playback speed.
       n.sampled = true;
+      n.group = 'insects';
       n.out = this._gain(0);
       n.out.connect(this._to('insects', this.hushBed));
       n.single = this._gain();
@@ -1154,8 +1163,9 @@ export class Soundscape {
     n.out = this._gain(0);
     n.calm = this._gain();
     n.rush = this._gain();
-    this._chain(this._src(rec.calm), n.calm, n.out);
-    this._chain(this._src(rec.rush), n.rush, n.out);
+    n.srcs = [this._src(rec.calm), this._src(rec.rush)];
+    this._chain(n.srcs[0], n.calm, n.out);
+    this._chain(n.srcs[1], n.rush, n.out);
     n.out.connect(this._to('stream', this.outBed));
   }
 
@@ -1176,7 +1186,8 @@ export class Soundscape {
     const n = (this._frogs = { group: 'frogs' });
     n.out = this._gain(0);
     n.lp = this._bq('lowpass', 12000, 0.5);
-    this._chain(this._src(rec.chorus), n.lp, n.out, this._to('frogs', this.hushBed));
+    n.srcs = [this._src(rec.chorus)];
+    this._chain(n.srcs[0], n.lp, n.out, this._to('frogs', this.hushBed));
   }
 
   _applyFrogs() {
@@ -1421,6 +1432,35 @@ export class Soundscape {
     for (const k of LAYER_IDS) if (groupFor(k, this.s) === group) this._rebuild(k);
   }
 
+  // Live: let go of a group of recordings so their memory can be reclaimed
+  // (see Player._unload). A layer playing them is faded out and taken down;
+  // rain and waves go back to their synthesised stand-in. Afterwards the
+  // group counts as "not loaded yet", so it is loaded again when wanted.
+  detach(group) {
+    if (!this.samples[group]) return;
+    delete this.samples[group];
+    const now = this.ctx.currentTime;
+    for (const k of UNLOADABLE) {
+      const old = this[`_${k}`];
+      if (!old || old.group !== group) continue;
+      this[`_${k}`] = undefined;
+      if (STANDIN.includes(k)) {
+        const cap = k[0].toUpperCase() + k.slice(1);
+        this._built = false;
+        this[`_build${cap}`]();
+        this[`_apply${cap}`]();
+        this._built = true;
+      }
+      old.out.gain.cancelScheduledValues(now);
+      old.out.gain.setTargetAtTime(0, now, 0.3);
+      setTimeout(() => {
+        old.unlink?.();
+        for (const x of old.srcs ?? []) x.stop();
+        old.out.disconnect();
+      }, 2500);
+    }
+  }
+
   // Build a layer from the recordings its settings now call for, fading it
   // in over whatever was playing before: the synthesised stand-in (rain,
   // waves) or another variant (rain surface, fire type). If those recordings
@@ -1580,7 +1620,7 @@ export class Player {
     this.fader.gain.setTargetAtTime(1, t, rise);
     clearInterval(this.timer);
     this.sc.tick();
-    this.timer = setInterval(() => this.sc.tick(), 400);
+    this.timer = setInterval(() => { this.sc.tick(); this._unload(); }, 400);
   }
 
   // A quiet steady tone at the tinnitus focus pitch, to help set that slider
@@ -1631,6 +1671,29 @@ export class Player {
     this._tone?.osc.frequency.setTargetAtTime(focusHz(settings.focus.freq), this.ctx.currentTime, 0.03);
     this.sc.update(settings);
     this._ensure(settings);
+  }
+
+  // Decoded recordings are large (about 20 MB for each minute-long file),
+  // and a phone will close a page that holds too many. Once the total goes
+  // over MEM_BUDGET, recordings whose layer has been off for a while are
+  // let go, longest-unused first. Nothing that is playing is ever dropped.
+  // They load again (from the device's cache) if the layer comes back on.
+  _unload() {
+    const s = this.getSettings(), now = performance.now(), sc = this.sc;
+    this._used ??= {};
+    for (const k of SAMPLE_LAYERS) if (s[k].on) this._used[groupFor(k, s)] = now;
+    const sizes = Object.entries(sc.samples).map(([g, d]) => [g, sampleBytes(d)]);
+    let total = sizes.reduce((a, [, b]) => a + b, 0);
+    if (total <= MEM_BUDGET) return;
+    const idle = sizes
+      .filter(([g, b]) => b && UNLOAD_GROUPS.includes(g) && now - (this._used[g] ?? 0) > UNLOAD_AFTER)
+      .sort((a, b) => (this._used[a[0]] ?? 0) - (this._used[b[0]] ?? 0));
+    for (const [g, b] of idle) {
+      if (total <= MEM_BUDGET) break;
+      sc.detach(g);
+      dropSamples(g);
+      total -= b;
+    }
   }
 
   strikeNow() {

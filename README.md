@@ -42,6 +42,8 @@ Everything runs in your browser. There is no account, no tracking and no server-
 
 `scene.html` is a second way in: a small map seen from above, with a cabin and its hearth, a campfire and tent, a stream, a pond, a meadow, woods, a railway and the sea. Tap or drag to move, and you hear what is around you. Nearer things are louder, things to your left and right sound that way (headphones help), stepping into the cabin or the tent puts the rain on the roof and muffles what is outside, and the woods take some of the wind. Rain, wind and thunder have their own sliders and are the same everywhere.
 
+You can also draw a route: press "Draw a route" and trace a path on the map. While the sound plays you are carried along it, either round and round (2 to 20 minutes a lap) or once from start to end over anything from 15 minutes to 8 hours, after which the sound fades out.
+
 ## Running it yourself
 
 The site is plain HTML, CSS and JavaScript with no build step. It needs to be served over HTTP (opening `index.html` directly from disk will not work):
