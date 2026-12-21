@@ -20,8 +20,8 @@ thunder-near-05.mp3  "Closeup Thunder Strike 01" by loganzsound https://freesoun
 thunder-near-06.mp3  "Thunder 1" by Yoyodaman234                https://freesound.org/people/Yoyodaman234/sounds/253953/
 thunder-near-07.mp3  "Thunder big crack explosive close" by TRP https://freesound.org/people/TRP/sounds/574412/
 
-rain-roof-light.mp3  "Light rain on roof" by xkeril             https://freesound.org/people/xkeril/sounds/669484/
-rain-roof-heavy.mp3  "fran_freesound_downpour_metal_roof.wav" by Fran Freesound  https://freesound.org/people/Fran%20Freesound/sounds/634529/
+rain-roof-light-2.mp3 "Light rain on roof" by xkeril             https://freesound.org/people/xkeril/sounds/669484/
+rain-roof-heavy-2.mp3 "fran_freesound_downpour_metal_roof.wav" by Fran Freesound  https://freesound.org/people/Fran%20Freesound/sounds/634529/
 rain-tent-light.mp3  "Rain on tent" by Breviceps                https://freesound.org/people/Breviceps/sounds/484723/
 rain-tent-heavy.mp3  "heavy rain on a small tent hq" by Petrosilia  https://freesound.org/people/Petrosilia/sounds/592996/
 

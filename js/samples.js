@@ -27,7 +27,7 @@ export function groupFor(layer, settings) {
 // slider crossfades from one to the other.
 // The roof and tent variants are the same idea heard from under cover.
 const RAIN = { light: 'audio/rain-light.mp3', heavy: 'audio/rain-heavy.mp3' };
-const RAIN_ROOF = { light: 'audio/rain-roof-light.mp3', heavy: 'audio/rain-roof-heavy.mp3' };
+const RAIN_ROOF = { light: 'audio/rain-roof-light-2.mp3', heavy: 'audio/rain-roof-heavy-2.mp3' };
 const RAIN_TENT = { light: 'audio/rain-tent-light.mp3', heavy: 'audio/rain-tent-heavy.mp3' };
 
 // Fire: two fireplace recordings played together. `body` is always on;

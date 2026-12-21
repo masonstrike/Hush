@@ -33,7 +33,7 @@ Built for people with tinnitus, and for anyone who sleeps or concentrates better
 - **Night screen** for sleeping: the screen goes black and full screen, glows and flickers with the fire, and flashes with thunder. It is off unless you turn it on, and the flashes are dimmed if your device is set to reduce motion. iPhones do not let a web page go full screen from the browser: add the site to your Home Screen (Share, then Add to Home Screen) and open it from there to lose the browser bars.
 - **Plays indefinitely.** Nothing is a short loop on repeat; timing and variation are generated as it goes.
 - **Tone control** to soften the whole mix if the high end is too sharp.
-- **Sleep timer** that fades out, and settings remembered between visits.
+- **Sleep timer** that fades out. Its length is remembered, and it starts again each time you press Play. Settings are remembered between visits.
 - **Seamless loop download.** Renders the current mix as a 1, 2, 5 or 10 minute WAV whose end flows straight back into its start, for use in any player set to repeat.
 
 Everything runs in your browser. There is no account, no tracking and no server-side code.

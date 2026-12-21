@@ -8,6 +8,7 @@ import { renderLoop, encodeWav } from './export.js';
 const STORE_KEY = 'hush.settings.v1';
 const MIXES_KEY = 'hush.mixes.v1';
 const WAKE_KEY = 'hush.wake';
+const SLEEP_KEY = 'hush.sleep';
 
 // Drives the layer cards. Each control key is a 0..1 value in state[layer.id],
 // except controls with `options`, which are a choice stored as a string.
@@ -546,18 +547,48 @@ document.addEventListener('visibilitychange', () => {
   if (night.active && document.visibilityState === 'visible') night.lock();
 });
 
-// Sleep timer: fade out over 20 s, then pause.
-let sleepTimer;
-$('#sleep').addEventListener('change', (e) => {
-  clearTimeout(sleepTimer);
-  const minutes = Number(e.target.value);
-  if (!minutes) return;
-  sleepTimer = setTimeout(async () => {
-    e.target.value = '0';
-    await player.pause(20);
-    syncPlayUi();
-  }, minutes * 60000);
+// Sleep timer: the chosen length is remembered, and the countdown starts
+// afresh every time the sound starts (or the length is changed while it
+// plays). When it runs out the sound fades out over 20 s and pauses; the
+// setting stays as it was for next time. It goes by the clock rather than
+// one long timeout, so it is still on time after a spell in the background.
+// Sound started by the wake-up timer is not put back to sleep.
+const sleepEl = $('#sleep'), sleepNote = $('#sleep-note');
+let sleepAt = null, sleepWas = false, wakeStart = false;
+try {
+  const v = localStorage.getItem(SLEEP_KEY);
+  if ([...sleepEl.options].some((o) => o.value === v)) sleepEl.value = v;
+} catch { /* ignore */ }
+const sleepArm = () => {
+  const minutes = Number(sleepEl.value);
+  sleepAt = minutes && player.playing && !wakeStart ? Date.now() + minutes * 60000 : null;
+};
+sleepEl.addEventListener('change', () => {
+  try { localStorage.setItem(SLEEP_KEY, sleepEl.value); } catch { /* ignore */ }
+  wakeStart = false;
+  sleepArm();
+  sleepShow();
 });
+function sleepShow() {
+  const left = sleepAt === null ? 0 : Math.max(0, sleepAt - Date.now());
+  const m = Math.floor(left / 60000), s = Math.floor(left / 1000) % 60;
+  sleepNote.textContent = sleepAt === null ? (Number(sleepEl.value) ? 'Starts when you press Play' : '')
+    : `Stops in ${m >= 60 ? `${Math.floor(m / 60)} h ` : ''}${m % 60}:${String(s).padStart(2, '0')}`;
+}
+setInterval(() => {
+  if (player.playing !== sleepWas) {
+    sleepWas = player.playing;
+    if (!player.playing) wakeStart = false;
+    sleepArm();
+  } else if (sleepAt !== null && Date.now() >= sleepAt) {
+    sleepAt = null;
+    sleepWas = false;
+    player.pause(20).then(syncPlayUi);
+    syncPlayUi();
+  }
+  sleepShow();
+}, 500);
+sleepShow();
 
 // Wake-up: at the chosen time, fade the sound back in over a few minutes.
 // Only possible if sound has already been played in this visit (browsers
@@ -575,6 +606,7 @@ setInterval(() => {
   const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   if (hm !== wakeEl.value || wokeOn === d.toDateString()) return;
   wokeOn = d.toDateString();
+  wakeStart = true;
   const p = player.play(60); // time constant: most of the way up in about three minutes
   syncPlayUi();
   p.then(syncPlayUi);
